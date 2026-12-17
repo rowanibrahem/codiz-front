@@ -14,12 +14,12 @@ import type {
 export const DEMO_USERS: Record<"admin" | "mentor" | "student", User> = {
   admin: {
     id: "usr-admin-1",
-    name: "Rowan Khaled",
-    nameAr: "روان خالد",
+    name: "Rowan",
+    nameAr: "روان",
     email: "admin@codiz.tech",
     role: "admin",
     phone: "+20 100 111 2233",
-    avatarInitials: "RK",
+    avatarInitials: "RW",
   },
   mentor: {
     id: "usr-mentor-1",
@@ -528,8 +528,8 @@ export const MOCK_ANNOUNCEMENTS: Announcement[] = [
     cohortId: "all",
     title: "Mid-Cohort Project Review Week",
     body: "All PR links for active tasks should be moved to In Review by Thursday 11:59 PM for mentor feedback.",
-    authorName: "Rowan Khaled",
-    authorNameAr: "روان خالد",
+    authorName: "Rowan",
+    authorNameAr: "روان",
     authorRole: "admin",
     createdAt: "2026-12-15",
   },
