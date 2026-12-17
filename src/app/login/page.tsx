@@ -7,11 +7,11 @@ import {
   GraduationCap,
   KanbanSquare,
   Languages,
+  Layers,
   Lock,
   Mail,
   Shield,
   UserCheck,
-  Wallet,
 } from "lucide-react";
 import { CodizLogo } from "@/components/brand/codiz-logo";
 import { Button, Card, Input } from "@/components/ui/primitives";
@@ -81,13 +81,13 @@ export default function LoginPage() {
           <div className="grid grid-cols-3 gap-3">
             <div className="rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-md">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400/20 text-emerald-300">
-                <Wallet className="h-4 w-4" />
+                <Layers className="h-4 w-4" />
               </div>
               <p className="mt-2.5 text-xs font-semibold text-white">
-                {t.nav.finance}
+                {locale === "ar" ? "مسارك التدريبي" : "Learning Path"}
               </p>
               <p className="mt-0.5 text-[11px] text-purple-200/75">
-                {locale === "ar" ? "أقساط وإيصالات" : "Installments & Receipts"}
+                {locale === "ar" ? "متابعة مستمرة لتقدمك" : "Track your progress"}
               </p>
             </div>
 
@@ -96,10 +96,10 @@ export default function LoginPage() {
                 <CalendarCheck className="h-4 w-4" />
               </div>
               <p className="mt-2.5 text-xs font-semibold text-white">
-                {t.nav.sessions}
+                {locale === "ar" ? "السيشنز والتوجيه" : "Sessions & Guidance"}
               </p>
               <p className="mt-0.5 text-[11px] text-purple-200/75">
-                {locale === "ar" ? "حضور وفيدباك حي" : "Attendance & Feedback"}
+                {locale === "ar" ? "تسجيلات وفيدباك مباشر" : "Recordings & feedback"}
               </p>
             </div>
 
@@ -108,10 +108,10 @@ export default function LoginPage() {
                 <KanbanSquare className="h-4 w-4" />
               </div>
               <p className="mt-2.5 text-xs font-semibold text-white">
-                {t.nav.tasks}
+                {locale === "ar" ? "بيئة عمل حقيقية" : "Real Workspace"}
               </p>
               <p className="mt-0.5 text-[11px] text-purple-200/75">
-                {locale === "ar" ? "بيئة شغل حقيقية" : "GitHub-style Board"}
+                {locale === "ar" ? "مشاريع ومراجعة كود" : "Projects & code reviews"}
               </p>
             </div>
           </div>

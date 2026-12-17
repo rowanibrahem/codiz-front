@@ -106,9 +106,9 @@ export const en = {
     invalidCredentials: "Please enter a valid email and password.",
     demoSectionTitle: "Quick Frontend Preview (Demo Accounts)",
     demoHint: "Click any role to preview the dashboard with its exact permissions:",
-    heroTitle: "Manage cohorts, finances, sessions, and real-world tasks in one place.",
+    heroTitle: "Your unified space to learn, collaborate, and build real-world projects.",
     heroSubtitle:
-      "Built for Codiz admins, mentors, and students — from payment receipts to GitHub-style task boards.",
+      "One modern workspace connecting Codiz students, mentors, and instructors every step of the way.",
   },
   overview: {
     welcome: "Welcome back",
