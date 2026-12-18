@@ -99,8 +99,9 @@ export default function FinancePage() {
   const [editPayNote, setEditPayNote] = useState("");
   const [editPaySubmitting, setEditPaySubmitting] = useState(false);
 
-  // Inline discount & due date editor inside drawer
+  // Inline discount, custom fee & due date editor inside drawer
   const [editingDiscount, setEditingDiscount] = useState(false);
+  const [basePriceInput, setBasePriceInput] = useState("");
   const [discountInput, setDiscountInput] = useState("");
   const [discountReasonInput, setDiscountReasonInput] = useState("");
   const [discountError, setDiscountError] = useState("");
@@ -152,6 +153,7 @@ export default function FinancePage() {
       try {
         const detail = await financeService.getEnrollmentDetail(enrollmentId);
         setDrawerDetail(detail);
+        setBasePriceInput(String(detail.basePrice));
         setDiscountInput(String(detail.discountAmount));
         setDiscountReasonInput(detail.discountReason ?? "");
         setDueDateInput(detail.nextDueDate ?? "");
@@ -265,17 +267,23 @@ export default function FinancePage() {
 
   const handleSaveDiscount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeEnrollmentId) return;
+    if (!activeEnrollmentId || !drawerDetail) return;
     setDiscountError("");
     setDiscountSubmitting(true);
     try {
+      const nextBasePrice = Math.max(0, Number(basePriceInput) || 0);
       await financeService.updateDiscount(activeEnrollmentId, {
-        discountAmount: Number(discountInput) || 0,
+        ...(nextBasePrice !== drawerDetail.basePrice
+          ? { basePrice: nextBasePrice }
+          : {}),
+        discountAmount: Math.max(0, Number(discountInput) || 0),
         discountReason: discountReasonInput.trim() || null,
       });
       setEditingDiscount(false);
       toast.success(
-        locale === "ar" ? "تم تحديث الخصم بنجاح." : "Discount updated."
+        locale === "ar"
+          ? "تم تحديث السعر والخصم بنجاح."
+          : "Fee and discount updated."
       );
       await Promise.all([
         loadDrawerDetail(activeEnrollmentId),
@@ -652,9 +660,15 @@ export default function FinancePage() {
 
                             <td className="px-4 py-4">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge variant={statusVariant} dot>
-                                  {t.modules.finance.status[enr.paymentStatus]}
-                                </Badge>
+                                {enr.netPrice === 0 ? (
+                                  <Badge variant="success" dot>
+                                    {t.modules.students.form.freeBadge}
+                                  </Badge>
+                                ) : (
+                                  <Badge variant={statusVariant} dot>
+                                    {t.modules.finance.status[enr.paymentStatus]}
+                                  </Badge>
+                                )}
                                 {enr.isOverdue && (
                                   <Badge variant="danger" dot>
                                     {t.student360.overdue}
@@ -894,11 +908,36 @@ export default function FinancePage() {
                       className="mt-3 space-y-2.5 border-t border-slate-200/80 pt-3"
                     >
                       {discountError && <InlineAlert message={discountError} />}
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-600">
+                          {t.modules.students.form.customCourseFee}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const fee = Math.max(0, Number(basePriceInput) || 0);
+                            setDiscountInput(String(fee));
+                            setDiscountReasonInput(
+                              t.modules.students.form.freeSeatReason
+                            );
+                          }}
+                          className="cursor-pointer rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                        >
+                          {t.modules.students.form.freeSeat100}
+                        </button>
+                      </div>
+                      <Input
+                        type="number"
+                        min={0}
+                        value={basePriceInput}
+                        onChange={(e) => setBasePriceInput(e.target.value)}
+                        placeholder={String(drawerDetail.basePrice)}
+                      />
                       <div className="grid gap-2.5 sm:grid-cols-2">
                         <Input
                           type="number"
                           min={0}
-                          max={drawerDetail.basePrice}
+                          max={Math.max(0, Number(basePriceInput) || 0)}
                           value={discountInput}
                           onChange={(e) => setDiscountInput(e.target.value)}
                           placeholder="0"

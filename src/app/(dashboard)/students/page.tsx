@@ -98,6 +98,7 @@ export default function StudentsPage() {
   const [initialPassword, setInitialPassword] = useState(generateTempPassword());
   const [cohortId, setCohortId] = useState("");
   const [mentorId, setMentorId] = useState("");
+  const [customBasePrice, setCustomBasePrice] = useState("");
   const [discountAmount, setDiscountAmount] = useState("0");
   const [discountReason, setDiscountReason] = useState("");
   const [nextDueDate, setNextDueDate] = useState("");
@@ -172,6 +173,9 @@ export default function StudentsPage() {
     const firstCohort = cohorts[0];
     setCohortId(firstCohort?.id ?? "");
     setMentorId(firstCohort?.mentorId ?? mentors[0]?.id ?? "");
+    setCustomBasePrice(
+      firstCohort ? String(firstCohort.basePrice) : ""
+    );
     setDiscountAmount("0");
     setDiscountReason("");
     setNextDueDate("");
@@ -211,6 +215,7 @@ export default function StudentsPage() {
     const matched = cohorts.find((c) => c.id === nextCohortId);
     if (matched) {
       setMentorId(matched.mentorId);
+      setCustomBasePrice(String(matched.basePrice));
     }
   };
 
@@ -225,6 +230,12 @@ export default function StudentsPage() {
       const createdPassword = initialPassword.trim();
       const payAmt = Number(initialPaymentAmount) || 0;
 
+      const selectedCohort = cohorts.find((c) => c.id === cohortId);
+      const parsedBasePrice =
+        customBasePrice.trim() !== ""
+          ? Math.max(0, Number(customBasePrice) || 0)
+          : selectedCohort?.basePrice;
+
       await studentsService.create({
         name: name.trim(),
         nameAr: nameAr.trim() || name.trim(),
@@ -233,6 +244,7 @@ export default function StudentsPage() {
         initialPassword: createdPassword,
         cohortId,
         mentorId,
+        basePrice: parsedBasePrice,
         discountAmount: Number(discountAmount) || 0,
         discountReason: discountReason.trim() || undefined,
         nextDueDate: nextDueDate || undefined,
@@ -991,10 +1003,53 @@ export default function StudentsPage() {
 
           {/* Billing Section */}
           <div className="space-y-3 border-t border-slate-100 pt-5">
-            <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-              {t.modules.students.form.sectionBilling}
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+                {t.modules.students.form.sectionBilling}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  const cohortDefault =
+                    cohorts.find((c) => c.id === cohortId)?.basePrice ?? 0;
+                  const effectiveFee =
+                    customBasePrice.trim() !== ""
+                      ? Math.max(0, Number(customBasePrice) || 0)
+                      : cohortDefault;
+                  setDiscountAmount(String(effectiveFee));
+                  setDiscountReason(t.modules.students.form.freeSeatReason);
+                  setInitialPaymentAmount("0");
+                }}
+                className="cursor-pointer rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+              >
+                {t.modules.students.form.freeSeat100}
+              </button>
+            </div>
             <div className="grid gap-3.5 sm:grid-cols-2">
+              <div className="space-y-1 sm:col-span-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700">
+                    {t.modules.students.form.customCourseFee}
+                  </label>
+                  {(() => {
+                    const cohortDefault = cohorts.find(
+                      (c) => c.id === cohortId
+                    )?.basePrice;
+                    return cohortDefault !== undefined ? (
+                      <span className="text-[11px] text-slate-400 tabular-nums">
+                        {t.modules.students.form.cohortDefaultHint}:{" "}
+                        {formatCurrency(cohortDefault, locale)}
+                      </span>
+                    ) : null;
+                  })()}
+                </div>
+                <Input
+                  type="number"
+                  min={0}
+                  value={customBasePrice}
+                  onChange={(e) => setCustomBasePrice(e.target.value)}
+                />
+              </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium text-slate-700">
                   {t.modules.students.form.discount}

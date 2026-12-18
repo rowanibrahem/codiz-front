@@ -176,6 +176,7 @@ export const studentsService = {
     initialPassword: string;
     cohortId: string;
     mentorId: string;
+    basePrice?: number;
     discountAmount?: number;
     discountReason?: string;
     nextDueDate?: string;
@@ -206,6 +207,7 @@ export const studentsService = {
       phone: string;
       mentorId: string;
       status: StudentStatus;
+      basePrice: number;
       nextDueDate: string | null;
     }>
   ): Promise<StudentListItem> {

@@ -54,7 +54,11 @@ export const financeService = {
 
   updateDiscount(
     enrollmentId: string,
-    payload: { discountAmount: number; discountReason?: string | null }
+    payload: {
+      basePrice?: number;
+      discountAmount: number;
+      discountReason?: string | null;
+    }
   ) {
     return apiFetch<unknown>(
       `/api/v1/finance/enrollments/${enrollmentId}/discount`,
