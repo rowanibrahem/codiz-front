@@ -1,7 +1,15 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { ApiError, getStoredToken, setStoredToken } from "@/lib/api-client";
+import {
+  AUTH_EXPIRED_EVENT,
+  ApiError,
+  clearStoredTokens,
+  getStoredRefreshToken,
+  getStoredToken,
+  setStoredRefreshToken,
+  setStoredToken,
+} from "@/lib/api-client";
 import { authService } from "@/services/auth-service";
 import type { User } from "@/types";
 
@@ -29,7 +37,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false);
 
   const clearAuth = useCallback((expired = false) => {
-    setStoredToken(null);
+    clearStoredTokens();
     setToken(null);
     setUser(null);
     if (expired) {
@@ -37,17 +45,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Listen for global refresh-token expiry triggered from apiFetch
+  useEffect(() => {
+    const handleExpired = () => {
+      clearAuth(true);
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+  }, [clearAuth]);
+
   const refreshUser = useCallback(async (): Promise<User | null> => {
-    const stored = getStoredToken();
-    if (!stored) {
+    const storedAccess = getStoredToken();
+    const storedRefresh = getStoredRefreshToken();
+
+    if (!storedAccess && !storedRefresh) {
       setUser(null);
       setToken(null);
       return null;
     }
 
     try {
-      const data = await authService.me(stored);
-      setToken(stored);
+      // If access token expired, apiFetch automatically calls /auth/refresh and retries /auth/me
+      const data = await authService.me(storedAccess ?? undefined);
+      setToken(getStoredToken());
       setUser(data.user);
       return data.user;
     } catch (error) {
@@ -74,12 +94,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (email: string, password: string): Promise<User> => {
     setSessionExpired(false);
     const data = await authService.login(email, password);
-    setStoredToken(data.token);
-    setToken(data.token);
+    const accessToken = data.accessToken ?? data.token;
+    setStoredToken(accessToken);
+    setStoredRefreshToken(data.refreshToken ?? null);
+    setToken(accessToken);
 
     // Fetch /me to also hydrate cohortId for students
     try {
-      const meData = await authService.me(data.token);
+      const meData = await authService.me(accessToken);
       setUser(meData.user);
       return meData.user;
     } catch {
@@ -102,12 +124,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
+    const currentRefresh = getStoredRefreshToken();
     try {
-      if (getStoredToken()) {
-        await authService.logout();
+      if (getStoredToken() || currentRefresh) {
+        await authService.logout(currentRefresh);
       }
     } catch {
-      // Stateless logout: discard token locally even if network fails
+      // Stateless/best-effort logout: always discard tokens locally
     } finally {
       clearAuth(false);
     }

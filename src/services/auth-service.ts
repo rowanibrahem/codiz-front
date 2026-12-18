@@ -3,8 +3,17 @@ import type { User } from "@/types";
 
 export interface LoginResponse {
   token: string;
+  accessToken?: string;
+  refreshToken?: string;
   expiresIn: number;
   user: User;
+}
+
+export interface RefreshResponse {
+  token?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresIn?: number;
 }
 
 export interface MeResponse {
@@ -25,10 +34,20 @@ export const authService = {
     return apiFetch<LoginResponse>("/api/v1/auth/login", {
       method: "POST",
       token: null,
+      skipAuthRefresh: true,
       body: {
         email: email.trim().toLowerCase(),
         password,
       },
+    });
+  },
+
+  refresh(refreshToken: string) {
+    return apiFetch<RefreshResponse>("/api/v1/auth/refresh", {
+      method: "POST",
+      token: null,
+      skipAuthRefresh: true,
+      body: { refreshToken },
     });
   },
 
@@ -46,9 +65,11 @@ export const authService = {
     });
   },
 
-  logout() {
+  logout(refreshToken?: string | null) {
     return apiFetch<LogoutResponse>("/api/v1/auth/logout", {
       method: "POST",
+      skipAuthRefresh: true,
+      body: refreshToken ? { refreshToken } : undefined,
     });
   },
 };

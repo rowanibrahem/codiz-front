@@ -1,6 +1,16 @@
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
-  "http://localhost:4000";
+const RAW_API_URL =
+  process.env.NEXT_PUBLIC_API_URL?.trim() ||
+  "https://codiz-tech.onrender.com/api/v1";
+
+// Normalize origin whether NEXT_PUBLIC_API_URL includes `/api/v1` or not
+export const API_BASE_URL = RAW_API_URL.replace(/\/api\/v1\/?$/i, "").replace(
+  /\/+$/,
+  ""
+);
+
+export const AUTH_TOKEN_STORAGE_KEY = "codiz_auth_token";
+export const REFRESH_TOKEN_STORAGE_KEY = "codiz_refresh_token";
+export const AUTH_EXPIRED_EVENT = "codiz:auth-expired";
 
 export function resolveAssetUrl(url?: string | null): string | undefined {
   if (!url) return undefined;
@@ -15,8 +25,6 @@ export function resolveAssetUrl(url?: string | null): string | undefined {
   const normalized = url.startsWith("/") ? url : `/${url}`;
   return `${API_BASE_URL}${normalized}`;
 }
-
-export const AUTH_TOKEN_STORAGE_KEY = "codiz_auth_token";
 
 export interface BackendErrorBody {
   success?: false;
@@ -60,16 +68,110 @@ export function setStoredToken(token: string | null) {
   }
 }
 
+export function getStoredRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+}
+
+export function setStoredRefreshToken(token: string | null) {
+  if (typeof window === "undefined") return;
+  if (token) {
+    window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+  }
+}
+
+export function clearStoredTokens() {
+  setStoredToken(null);
+  setStoredRefreshToken(null);
+}
+
+function notifyAuthExpired() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+  }
+}
+
+// Single-flight refresh lock so concurrent 401s share one /auth/refresh call
+let activeRefreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (activeRefreshPromise) {
+    return activeRefreshPromise;
+  }
+
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) {
+    clearStoredTokens();
+    notifyAuthExpired();
+    return null;
+  }
+
+  activeRefreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+
+      if (!res.ok) {
+        clearStoredTokens();
+        notifyAuthExpired();
+        return null;
+      }
+
+      const data = (await res.json().catch(() => null)) as {
+        token?: string;
+        accessToken?: string;
+        refreshToken?: string;
+      } | null;
+
+      const nextAccess = data?.accessToken ?? data?.token ?? null;
+      const nextRefresh = data?.refreshToken ?? refreshToken;
+
+      if (!nextAccess) {
+        clearStoredTokens();
+        notifyAuthExpired();
+        return null;
+      }
+
+      setStoredToken(nextAccess);
+      if (nextRefresh) {
+        setStoredRefreshToken(nextRefresh);
+      }
+      return nextAccess;
+    } catch {
+      return null;
+    } finally {
+      activeRefreshPromise = null;
+    }
+  })();
+
+  return activeRefreshPromise;
+}
+
 export interface ApiRequestOptions extends Omit<RequestInit, "body"> {
   token?: string | null;
   body?: unknown;
+  skipAuthRefresh?: boolean;
+}
+
+function isAuthLifecycleEndpoint(endpoint: string): boolean {
+  return (
+    endpoint.startsWith("/api/v1/auth/login") ||
+    endpoint.startsWith("/api/v1/auth/refresh") ||
+    endpoint.startsWith("/api/v1/auth/logout")
+  );
 }
 
 export async function apiFetch<T>(
   endpoint: string,
-  options: ApiRequestOptions = {}
+  options: ApiRequestOptions = {},
+  _retried = false
 ): Promise<T> {
-  const { token, headers, body, ...rest } = options;
+  const { token, headers, body, skipAuthRefresh = false, ...rest } = options;
   const authToken = token !== undefined ? token : getStoredToken();
   const isFormData =
     typeof FormData !== "undefined" && body instanceof FormData;
@@ -104,9 +206,30 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     const errBody = payload as BackendErrorBody | null;
+    const code = errBody?.error?.code ?? "INTERNAL_SERVER_ERROR";
+
+    // Transparently refresh access token on 401 and retry once
+    const shouldTryRefresh =
+      response.status === 401 &&
+      !_retried &&
+      !skipAuthRefresh &&
+      !isAuthLifecycleEndpoint(endpoint) &&
+      Boolean(getStoredRefreshToken());
+
+    if (shouldTryRefresh) {
+      const nextAccessToken = await refreshAccessToken();
+      if (nextAccessToken) {
+        return apiFetch<T>(
+          endpoint,
+          { ...options, token: nextAccessToken },
+          true
+        );
+      }
+    }
+
     throw new ApiError({
       status: response.status,
-      code: errBody?.error?.code ?? "INTERNAL_SERVER_ERROR",
+      code,
       message:
         errBody?.error?.message ??
         `Request failed with status ${response.status}`,
@@ -180,13 +303,19 @@ export function formatApiError(error: unknown, locale: "en" | "ar"): string {
         : "The selected user is not a mentor.";
     }
 
-    if (error.code === "COHORT_HAS_ENROLLMENTS" || error.code === "COHORT_HAS_DEPENDENCIES") {
+    if (
+      error.code === "COHORT_HAS_ENROLLMENTS" ||
+      error.code === "COHORT_HAS_DEPENDENCIES"
+    ) {
       return locale === "ar"
         ? "لا يمكن حذف الدفعة لوجود طلبة أو بيانات مرتبطة بها."
         : "Cannot delete this cohort because it has enrolled students or linked records.";
     }
 
-    if (error.code === "MENTOR_HAS_ACTIVE_COHORTS" || error.code === "MENTOR_HAS_DEPENDENCIES") {
+    if (
+      error.code === "MENTOR_HAS_ACTIVE_COHORTS" ||
+      error.code === "MENTOR_HAS_DEPENDENCIES"
+    ) {
       return locale === "ar"
         ? "لا يمكن حذف المينتور لارتباطه بدفعات نشطة أو طلبة حالياً."
         : "Cannot delete this mentor while assigned to active cohorts or linked records.";

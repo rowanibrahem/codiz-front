@@ -5,27 +5,17 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CalendarCheck,
-  GraduationCap,
   KanbanSquare,
   Languages,
   Layers,
   Lock,
   Mail,
-  Shield,
-  UserCheck,
 } from "lucide-react";
 import { CodizLogo } from "@/components/brand/codiz-logo";
 import { Button, Card, Input } from "@/components/ui/primitives";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
 import { formatApiError } from "@/lib/api-client";
-import type { Role } from "@/types";
-
-const DEMO_CREDENTIALS: Record<Role, { email: string; password: string }> = {
-  admin: { email: "admin@codiz.tech", password: "Codiz@123" },
-  mentor: { email: "mentor@codiz.tech", password: "Codiz@123" },
-  student: { email: "student@codiz.tech", password: "Codiz@123" },
-};
 
 export default function LoginPage() {
   const router = useRouter();
@@ -66,13 +56,6 @@ export default function LoginPage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     void performLogin(email, password);
-  };
-
-  const handleDemoLogin = (role: Role) => {
-    const creds = DEMO_CREDENTIALS[role];
-    setEmail(creds.email);
-    setPassword(creds.password);
-    void performLogin(creds.email, creds.password);
   };
 
   return (
@@ -226,46 +209,6 @@ export default function LoginPage() {
                 {submitting ? t.login.signingIn : t.login.submit}
               </Button>
             </form>
-          </Card>
-
-          {/* Demo Accounts (Real Backend Seed Login) */}
-          <Card className="border-dashed border-brand-200 bg-brand-50/50 p-4">
-            <p className="text-xs font-semibold text-brand-900">
-              {t.login.demoSectionTitle}
-            </p>
-            <p className="mt-1 text-xs text-slate-600">{t.login.demoHint}</p>
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={submitting}
-                onClick={() => handleDemoLogin("admin")}
-                className="flex-col gap-1.5 py-3 text-xs"
-              >
-                <Shield className="h-4 w-4 text-brand-700" />
-                <span>{t.roles.admin}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={submitting}
-                onClick={() => handleDemoLogin("mentor")}
-                className="flex-col gap-1.5 py-3 text-xs"
-              >
-                <UserCheck className="h-4 w-4 text-brand-700" />
-                <span>{t.roles.mentor}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={submitting}
-                onClick={() => handleDemoLogin("student")}
-                className="flex-col gap-1.5 py-3 text-xs"
-              >
-                <GraduationCap className="h-4 w-4 text-brand-700" />
-                <span>{t.roles.student}</span>
-              </Button>
-            </div>
           </Card>
         </div>
 
