@@ -15,7 +15,7 @@ import { CodizLogo } from "@/components/brand/codiz-logo";
 import { Button, Card, Input } from "@/components/ui/primitives";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
-import { formatApiError } from "@/lib/api-client";
+import { formatApiError, warmupServer } from "@/lib/api-client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -26,6 +26,10 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    warmupServer(true);
+  }, []);
 
   useEffect(() => {
     if (user) {

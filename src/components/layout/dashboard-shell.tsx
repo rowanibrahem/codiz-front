@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { ChangePasswordModal } from "@/components/auth/change-password-modal";
+import { BrandedLoader } from "@/components/layout/branded-loader";
 import { useAuth } from "@/context/auth-context";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
@@ -20,11 +21,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   }, [isLoading, user, router]);
 
   if (isLoading || !user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="h-9 w-9 animate-spin rounded-full border-4 border-brand-200 border-t-brand-700" />
-      </div>
-    );
+    return <BrandedLoader />;
   }
 
   const mustChange = Boolean(user.mustChangePassword);

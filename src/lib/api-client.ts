@@ -12,6 +12,27 @@ export const AUTH_TOKEN_STORAGE_KEY = "codiz_auth_token";
 export const REFRESH_TOKEN_STORAGE_KEY = "codiz_refresh_token";
 export const AUTH_EXPIRED_EVENT = "codiz:auth-expired";
 
+let lastWarmupAt = 0;
+const WARMUP_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * Silently pings `/api/health` in the background to wake up the Render server
+ * without blocking rendering or throwing errors.
+ */
+export function warmupServer(force = false) {
+  if (typeof window === "undefined") return;
+  const now = Date.now();
+  if (!force && now - lastWarmupAt < WARMUP_COOLDOWN_MS) return;
+  lastWarmupAt = now;
+
+  fetch(`${API_BASE_URL}/api/health`, {
+    method: "GET",
+    cache: "no-store",
+  }).catch(() => {
+    // Silent background warmup — ignore errors
+  });
+}
+
 export function resolveAssetUrl(url?: string | null): string | undefined {
   if (!url) return undefined;
   if (
