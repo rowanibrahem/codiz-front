@@ -13,6 +13,7 @@ import {
   Trash2,
   Eye,
   Pencil,
+  Upload,
 } from "lucide-react";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
@@ -22,6 +23,7 @@ import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
 import { useToast } from "@/context/toast-context";
 import { formatApiError } from "@/lib/api-client";
+import { financeService } from "@/services/finance-service";
 import {
   cohortsService,
   mentorsService,
@@ -106,6 +108,9 @@ export default function StudentsPage() {
   const [initialPaymentMethod, setInitialPaymentMethod] =
     useState<PaymentMethod>("instapay");
   const [initialPaymentNote, setInitialPaymentNote] = useState("");
+  const [initialReceiptFile, setInitialReceiptFile] = useState<File | null>(
+    null
+  );
 
   // Add / Edit Mentor form state
   const [mentorFormError, setMentorFormError] = useState("");
@@ -182,6 +187,7 @@ export default function StudentsPage() {
     setInitialPaymentAmount("");
     setInitialPaymentMethod("instapay");
     setInitialPaymentNote("");
+    setInitialReceiptFile(null);
     setStudentModalOpen(true);
   };
 
@@ -236,7 +242,10 @@ export default function StudentsPage() {
           ? Math.max(0, Number(customBasePrice) || 0)
           : selectedCohort?.basePrice;
 
-      await studentsService.create({
+      const shouldUploadInitialPaymentSeparately =
+        payAmt > 0 && Boolean(initialReceiptFile);
+
+      const createdStudent = await studentsService.create({
         name: name.trim(),
         nameAr: name.trim(),
         email: cleanEmail,
@@ -248,7 +257,7 @@ export default function StudentsPage() {
         discountAmount: Number(discountAmount) || 0,
         discountReason: discountReason.trim() || undefined,
         nextDueDate: nextDueDate || undefined,
-        ...(payAmt > 0
+        ...(payAmt > 0 && !shouldUploadInitialPaymentSeparately
           ? {
               initialPaymentAmount: payAmt,
               initialPaymentMethod,
@@ -256,6 +265,24 @@ export default function StudentsPage() {
             }
           : {}),
       });
+
+      if (shouldUploadInitialPaymentSeparately && createdStudent.enrollmentId) {
+        try {
+          await financeService.recordPayment(createdStudent.enrollmentId, {
+            amount: payAmt,
+            date: new Date().toISOString().slice(0, 10),
+            method: initialPaymentMethod,
+            note: initialPaymentNote.trim() || "Initial installment",
+            receiptFile: initialReceiptFile,
+          });
+        } catch (uploadErr) {
+          toast.error(
+            locale === "ar"
+              ? `تم تسجيل الطالب، لكن فشل رفع وصل الدفعة الأولى: ${formatApiError(uploadErr, locale)}`
+              : `Student registered, but failed to upload initial payment receipt: ${formatApiError(uploadErr, locale)}`
+          );
+        }
+      }
 
       setRecentCreds({
         name: name.trim(),
@@ -1111,6 +1138,44 @@ export default function StudentsPage() {
                   onChange={(e) => setInitialPaymentNote(e.target.value)}
                   placeholder="First installment..."
                 />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <label className="text-xs font-medium text-slate-700">
+                  {t.modules.students.form.receiptUpload}
+                </label>
+                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-600 transition hover:border-brand-400 hover:bg-brand-50/30">
+                  <span className="flex items-center gap-2 truncate">
+                    <Upload className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span className="truncate">
+                      {initialReceiptFile?.name ??
+                        t.modules.students.form.uploadHint}
+                    </span>
+                  </span>
+                  {initialReceiptFile && (
+                    <Badge variant="success">
+                      {t.modules.finance.drawer.receiptAttached}
+                    </Badge>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,application/pdf"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      setStudentFormError("");
+                      if (file.size > 5 * 1024 * 1024) {
+                        setStudentFormError(
+                          locale === "ar"
+                            ? "حجم الملف أكبر من الحد المسموح (5 ميجابايت)."
+                            : "File size exceeds the 5 MB limit."
+                        );
+                        return;
+                      }
+                      setInitialReceiptFile(file);
+                    }}
+                    className="hidden"
+                  />
+                </label>
               </div>
             </div>
           </div>
