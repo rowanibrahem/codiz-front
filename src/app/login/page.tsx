@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   CalendarCheck,
   GraduationCap,
   KanbanSquare,
@@ -17,16 +18,24 @@ import { CodizLogo } from "@/components/brand/codiz-logo";
 import { Button, Card, Input } from "@/components/ui/primitives";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
+import { formatApiError } from "@/lib/api-client";
 import type { Role } from "@/types";
+
+const DEMO_CREDENTIALS: Record<Role, { email: string; password: string }> = {
+  admin: { email: "admin@codiz.tech", password: "Codiz@123" },
+  mentor: { email: "mentor@codiz.tech", password: "Codiz@123" },
+  student: { email: "student@codiz.tech", password: "Codiz@123" },
+};
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, login, loginAsRole } = useAuth();
+  const { user, login, sessionExpired, clearSessionExpired } = useAuth();
   const { t, locale, toggleLocale } = useI18n();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -34,20 +43,36 @@ export default function LoginPage() {
     }
   }, [user, router]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const performLogin = async (targetEmail: string, targetPassword: string) => {
     setError("");
-    const ok = login(email, password);
-    if (!ok) {
+    clearSessionExpired();
+
+    if (!targetEmail.trim() || !targetPassword.trim()) {
       setError(t.login.invalidCredentials);
       return;
     }
-    router.push("/dashboard");
+
+    setSubmitting(true);
+    try {
+      await login(targetEmail, targetPassword);
+      router.push("/dashboard");
+    } catch (err) {
+      setError(formatApiError(err, locale));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void performLogin(email, password);
   };
 
   const handleDemoLogin = (role: Role) => {
-    loginAsRole(role);
-    router.push("/dashboard");
+    const creds = DEMO_CREDENTIALS[role];
+    setEmail(creds.email);
+    setPassword(creds.password);
+    void performLogin(creds.email, creds.password);
   };
 
   return (
@@ -145,6 +170,13 @@ export default function LoginPage() {
             <p className="text-sm text-slate-500">{t.login.subtitle}</p>
           </div>
 
+          {sessionExpired && !error && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{t.login.sessionExpired}</span>
+            </div>
+          )}
+
           <Card className="p-6">
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
@@ -159,6 +191,8 @@ export default function LoginPage() {
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={t.login.emailPlaceholder}
                     className="ps-10"
+                    autoComplete="email"
+                    disabled={submitting}
                   />
                 </div>
               </div>
@@ -175,23 +209,26 @@ export default function LoginPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={t.login.passwordPlaceholder}
                     className="ps-10"
+                    autoComplete="current-password"
+                    disabled={submitting}
                   />
                 </div>
               </div>
 
               {error && (
-                <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
-                  {error}
-                </p>
+                <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
               )}
 
-              <Button type="submit" className="w-full">
-                {t.login.submit}
+              <Button type="submit" className="w-full" disabled={submitting}>
+                {submitting ? t.login.signingIn : t.login.submit}
               </Button>
             </form>
           </Card>
 
-          {/* Demo Role Quick Preview */}
+          {/* Demo Accounts (Real Backend Seed Login) */}
           <Card className="border-dashed border-brand-200 bg-brand-50/50 p-4">
             <p className="text-xs font-semibold text-brand-900">
               {t.login.demoSectionTitle}
@@ -201,6 +238,7 @@ export default function LoginPage() {
               <Button
                 type="button"
                 variant="secondary"
+                disabled={submitting}
                 onClick={() => handleDemoLogin("admin")}
                 className="flex-col gap-1.5 py-3 text-xs"
               >
@@ -210,6 +248,7 @@ export default function LoginPage() {
               <Button
                 type="button"
                 variant="secondary"
+                disabled={submitting}
                 onClick={() => handleDemoLogin("mentor")}
                 className="flex-col gap-1.5 py-3 text-xs"
               >
@@ -219,6 +258,7 @@ export default function LoginPage() {
               <Button
                 type="button"
                 variant="secondary"
+                disabled={submitting}
                 onClick={() => handleDemoLogin("student")}
                 className="flex-col gap-1.5 py-3 text-xs"
               >

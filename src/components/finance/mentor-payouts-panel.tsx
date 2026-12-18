@@ -1,33 +1,38 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2, Wallet } from "lucide-react";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
+import { InlineAlert, TableSkeleton } from "@/components/ui/feedback";
 import { useI18n } from "@/context/i18n-context";
-import { useStore } from "@/context/store-context";
-import { computeEnrollmentTotals } from "@/data/mock-data";
+import { useToast } from "@/context/toast-context";
+import { formatApiError } from "@/lib/api-client";
+import { financeService } from "@/services/finance-service";
+import { cohortsService, mentorsService } from "@/services/training-service";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { PayoutType } from "@/types";
+import type { MentorPayoutsResponse } from "@/types/finance";
+import type { CohortWithStats, MentorWithStats } from "@/types/training";
 
 export function MentorPayoutsPanel() {
   const { t, locale } = useI18n();
-  const {
-    mentors,
-    cohorts,
-    enrollments,
-    mentorPayouts,
-    addMentorPayout,
-    recordMentorPayoutPayment,
-    deleteMentorPayout,
-  } = useStore();
+  const toast = useToast();
+
+  const [data, setData] = useState<MentorPayoutsResponse | null>(null);
+  const [mentors, setMentors] = useState<MentorWithStats[]>([]);
+  const [cohorts, setCohorts] = useState<CohortWithStats[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const [addOpen, setAddOpen] = useState(false);
   const [payPayoutId, setPayPayoutId] = useState<string | null>(null);
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   // Add agreement form
-  const [mentorId, setMentorId] = useState(mentors[0]?.id ?? "");
-  const [cohortId, setCohortId] = useState(cohorts[0]?.id ?? "");
+  const [mentorId, setMentorId] = useState("");
+  const [cohortId, setCohortId] = useState("");
   const [type, setType] = useState<PayoutType>("fixed");
   const [agreedAmount, setAgreedAmount] = useState("8000");
   const [initialPaid, setInitialPaid] = useState("0");
@@ -37,55 +42,132 @@ export function MentorPayoutsPanel() {
   const [payAmount, setPayAmount] = useState("");
   const [payNote, setPayNote] = useState("");
 
-  const metrics = useMemo(() => {
-    const studentCollected = enrollments.reduce(
-      (sum, enr) => sum + computeEnrollmentTotals(enr).totalPaid,
-      0
-    );
-    const totalMentorPaid = mentorPayouts.reduce(
-      (sum, mp) => sum + mp.paidAmount,
-      0
-    );
-    const totalMentorRemaining = mentorPayouts.reduce(
-      (sum, mp) => sum + Math.max(0, mp.agreedAmount - mp.paidAmount),
-      0
-    );
-    const netProfit = studentCollected - totalMentorPaid;
-    return {
-      studentCollected,
-      totalMentorPaid,
-      totalMentorRemaining,
-      netProfit,
-    };
-  }, [enrollments, mentorPayouts]);
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const [payoutsData, mentorsData, cohortsData] = await Promise.all([
+        financeService.getMentorPayouts(),
+        mentorsService.list(),
+        cohortsService.list(),
+      ]);
+      setData(payoutsData);
+      setMentors(mentorsData);
+      setCohorts(cohortsData);
+    } catch (err) {
+      setLoadError(formatApiError(err, locale));
+    } finally {
+      setLoading(false);
+    }
+  }, [locale]);
 
-  const handleAddAgreement = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mentorId || !cohortId) return;
-    addMentorPayout({
-      mentorId,
-      cohortId,
-      type,
-      agreedAmount: Number(agreedAmount) || 0,
-      paidAmount: Number(initialPaid) || 0,
-      note,
-    });
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const openAddModal = () => {
+    setFormError("");
+    setMentorId(mentors[0]?.id ?? "");
+    setCohortId(cohorts[0]?.id ?? "");
+    setType("fixed");
     setAgreedAmount("8000");
     setInitialPaid("0");
     setNote("");
-    setAddOpen(false);
+    setAddOpen(true);
   };
 
-  const handleRecordPayout = (e: React.FormEvent) => {
+  const handleAddAgreement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    if (!mentorId || !cohortId) return;
+
+    setSubmitting(true);
+    try {
+      await financeService.createMentorPayout({
+        mentorId,
+        cohortId,
+        type,
+        agreedAmount: Number(agreedAmount) || 0,
+        paidAmount: Number(initialPaid) || 0,
+        note: note.trim() || undefined,
+      });
+      setAddOpen(false);
+      toast.success(
+        locale === "ar"
+          ? "تم إضافة اتفاق مستحقات المينتور بنجاح."
+          : "Mentor payout agreement added."
+      );
+      await loadAll();
+    } catch (err) {
+      setFormError(formatApiError(err, locale));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRecordPayout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payPayoutId) return;
+    setFormError("");
     const amt = Number(payAmount);
     if (!amt || amt <= 0) return;
-    recordMentorPayoutPayment(payPayoutId, amt, payNote);
-    setPayAmount("");
-    setPayNote("");
-    setPayPayoutId(null);
+
+    setSubmitting(true);
+    try {
+      await financeService.payMentorPayout(payPayoutId, {
+        amount: amt,
+        note: payNote.trim() || undefined,
+      });
+      setPayPayoutId(null);
+      toast.success(
+        locale === "ar" ? "تم تسجيل الدفعة للمينتور بنجاح." : "Payout recorded."
+      );
+      await loadAll();
+    } catch (err) {
+      setFormError(formatApiError(err, locale));
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const handleDelete = async (id: string) => {
+    if (!window.confirm(t.common.confirmDelete)) return;
+    try {
+      await financeService.deleteMentorPayout(id);
+      toast.success(
+        locale === "ar" ? "تم حذف الاتفاق بنجاح." : "Payout agreement deleted."
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error(formatApiError(err, locale));
+    }
+  };
+
+  if (loading) {
+    return (
+      <Card className="overflow-hidden">
+        <TableSkeleton rows={4} cols={6} />
+      </Card>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <InlineAlert
+        message={loadError}
+        onRetry={() => void loadAll()}
+        retryLabel={t.common.retry}
+      />
+    );
+  }
+
+  const summary = data?.summary ?? {
+    studentCollected: 0,
+    totalMentorPaid: 0,
+    totalMentorRemaining: 0,
+    netProfit: 0,
+  };
+  const payouts = data?.payouts ?? [];
 
   return (
     <div className="space-y-6">
@@ -97,7 +179,7 @@ export function MentorPayoutsPanel() {
               {t.modules.finance.kpi.collected}
             </p>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatCurrency(metrics.studentCollected, locale)}
+              {formatCurrency(summary.studentCollected, locale)}
             </p>
           </div>
           <div className="p-5">
@@ -105,7 +187,7 @@ export function MentorPayoutsPanel() {
               {t.payouts.totalMentorPaid}
             </p>
             <p className="mt-2 text-2xl font-bold text-amber-700 tabular-nums">
-              {formatCurrency(metrics.totalMentorPaid, locale)}
+              {formatCurrency(summary.totalMentorPaid, locale)}
             </p>
           </div>
           <div className="p-5">
@@ -113,7 +195,7 @@ export function MentorPayoutsPanel() {
               {t.payouts.mentorDues}
             </p>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatCurrency(metrics.totalMentorRemaining, locale)}
+              {formatCurrency(summary.totalMentorRemaining, locale)}
             </p>
           </div>
           <div className="bg-emerald-50/40 p-5">
@@ -121,7 +203,7 @@ export function MentorPayoutsPanel() {
               {t.payouts.netProfit}
             </p>
             <p className="mt-2 text-2xl font-bold text-emerald-700 tabular-nums">
-              {formatCurrency(metrics.netProfit, locale)}
+              {formatCurrency(summary.netProfit, locale)}
             </p>
           </div>
         </div>
@@ -129,7 +211,7 @@ export function MentorPayoutsPanel() {
 
       {/* Action Bar */}
       <div className="flex justify-end">
-        <Button onClick={() => setAddOpen(true)}>
+        <Button onClick={openAddModal}>
           <Plus className="h-4 w-4" />
           <span>{t.payouts.addPayout}</span>
         </Button>
@@ -140,9 +222,11 @@ export function MentorPayoutsPanel() {
         <div className="overflow-x-auto">
           <table className="w-full text-start text-sm">
             <thead>
-              <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-medium text-slate-500">
+              <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <th className="px-5 py-3 text-start">{t.roles.mentor}</th>
-                <th className="px-4 py-3 text-start">{t.modules.finance.table.cohort}</th>
+                <th className="px-4 py-3 text-start">
+                  {t.modules.finance.table.cohort}
+                </th>
                 <th className="px-4 py-3 text-start">{t.payouts.agreed}</th>
                 <th className="px-4 py-3 text-start">{t.payouts.paid}</th>
                 <th className="px-4 py-3 text-start">{t.payouts.remaining}</th>
@@ -151,22 +235,28 @@ export function MentorPayoutsPanel() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {mentorPayouts.length === 0 ? (
+              {payouts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-12 text-center text-sm text-slate-500">
+                  <td
+                    colSpan={7}
+                    className="px-5 py-12 text-center text-sm text-slate-500"
+                  >
                     {t.common.noResults}
                   </td>
                 </tr>
               ) : (
-                mentorPayouts.map((mp) => {
-                  const mentor = mentors.find((m) => m.id === mp.mentorId);
-                  const cohort = cohorts.find((c) => c.id === mp.cohortId);
-                  const remaining = Math.max(0, mp.agreedAmount - mp.paidAmount);
+                payouts.map((mp) => {
+                  const mentor =
+                    mp.mentor ?? mentors.find((m) => m.id === mp.mentorId);
+                  const cohort =
+                    mp.cohort ?? cohorts.find((c) => c.id === mp.cohortId);
+                  const remaining =
+                    mp.remaining ?? Math.max(0, mp.agreedAmount - mp.paidAmount);
 
                   return (
-                    <tr key={mp.id} className="hover:bg-slate-50/70">
+                    <tr key={mp.id} className="hover:bg-brand-50/20">
                       <td className="px-5 py-4">
-                        <p className="font-medium text-slate-900">
+                        <p className="font-semibold text-slate-900">
                           {locale === "ar" ? mentor?.nameAr : mentor?.name}
                         </p>
                         <p className="text-xs text-slate-500">
@@ -178,7 +268,7 @@ export function MentorPayoutsPanel() {
                       <td className="px-4 py-4 text-slate-700">
                         {locale === "ar" ? cohort?.nameAr : cohort?.name}
                       </td>
-                      <td className="px-4 py-4 font-medium text-slate-900 tabular-nums">
+                      <td className="px-4 py-4 font-semibold text-slate-900 tabular-nums">
                         {formatCurrency(mp.agreedAmount, locale)}
                       </td>
                       <td className="px-4 py-4 font-semibold text-emerald-700 tabular-nums">
@@ -194,7 +284,9 @@ export function MentorPayoutsPanel() {
                         )}
                       </td>
                       <td className="px-4 py-4 text-xs text-slate-500 tabular-nums">
-                        {mp.lastPaidDate ? formatDate(mp.lastPaidDate, locale) : "—"}
+                        {mp.lastPaidDate
+                          ? formatDate(mp.lastPaidDate, locale)
+                          : "—"}
                       </td>
                       <td className="px-5 py-4 text-end">
                         <div className="inline-flex items-center gap-1.5">
@@ -202,6 +294,7 @@ export function MentorPayoutsPanel() {
                             <Button
                               size="sm"
                               onClick={() => {
+                                setFormError("");
                                 setPayPayoutId(mp.id);
                                 setPayAmount(String(remaining));
                                 setPayNote("");
@@ -213,11 +306,7 @@ export function MentorPayoutsPanel() {
                           )}
                           <button
                             type="button"
-                            onClick={() => {
-                              if (window.confirm(t.common.confirmDelete)) {
-                                deleteMentorPayout(mp.id);
-                              }
-                            }}
+                            onClick={() => void handleDelete(mp.id)}
                             title={t.common.delete}
                             className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
                           >
@@ -242,6 +331,8 @@ export function MentorPayoutsPanel() {
         subtitle={t.payouts.formSubtitle}
       >
         <form onSubmit={handleAddAgreement} className="space-y-4">
+          {formError && <InlineAlert message={formError} />}
+
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-700">
@@ -331,10 +422,13 @@ export function MentorPayoutsPanel() {
               type="button"
               variant="secondary"
               onClick={() => setAddOpen(false)}
+              disabled={submitting}
             >
               {t.common.cancel}
             </Button>
-            <Button type="submit">{t.common.create}</Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? t.common.saving : t.common.create}
+            </Button>
           </div>
         </form>
       </Modal>
@@ -346,6 +440,8 @@ export function MentorPayoutsPanel() {
         title={t.payouts.recordPayout}
       >
         <form onSubmit={handleRecordPayout} className="space-y-4">
+          {formError && <InlineAlert message={formError} />}
+
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-700">
               {t.payouts.amountToPay}
@@ -373,10 +469,13 @@ export function MentorPayoutsPanel() {
               type="button"
               variant="secondary"
               onClick={() => setPayPayoutId(null)}
+              disabled={submitting}
             >
               {t.common.cancel}
             </Button>
-            <Button type="submit">{t.common.save}</Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? t.common.saving : t.common.save}
+            </Button>
           </div>
         </form>
       </Modal>

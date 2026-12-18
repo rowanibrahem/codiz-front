@@ -1,68 +1,99 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Megaphone, Plus, Trash2 } from "lucide-react";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
+import { InlineAlert, TableSkeleton } from "@/components/ui/feedback";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
-import { useStore } from "@/context/store-context";
+import { useToast } from "@/context/toast-context";
+import { formatApiError } from "@/lib/api-client";
+import { announcementsService } from "@/services/tasks-service";
+import { cohortsService } from "@/services/training-service";
 import { formatDate } from "@/lib/utils";
+import type { ApiAnnouncement } from "@/types/tasks";
+import type { CohortWithStats } from "@/types/training";
 
 export function AnnouncementsPanel() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
-  const {
-    cohorts,
-    enrollments,
-    announcements,
-    addAnnouncement,
-    deleteAnnouncement,
-  } = useStore();
+  const toast = useToast();
+
+  const isStaff = user?.role === "admin" || user?.role === "mentor";
+
+  const [announcements, setAnnouncements] = useState<ApiAnnouncement[]>([]);
+  const [cohorts, setCohorts] = useState<CohortWithStats[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [cohortId, setCohortId] = useState("all");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
 
-  const isStaff = user?.role === "admin" || user?.role === "mentor";
-
-  const visibleAnnouncements = useMemo(() => {
-    if (!user) return [];
-    if (user.role === "admin") return announcements;
-    if (user.role === "mentor") {
-      const mentorCohortIds = new Set(
-        cohorts.filter((c) => c.mentorId === user.id).map((c) => c.id)
-      );
-      return announcements.filter(
-        (a) => a.cohortId === "all" || mentorCohortIds.has(a.cohortId)
-      );
+  const loadAnnouncements = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const data = await announcementsService.list();
+      setAnnouncements(data);
+    } catch (err) {
+      setLoadError(formatApiError(err, locale));
+    } finally {
+      setLoading(false);
     }
-    const myCohortIds = new Set(
-      enrollments
-        .filter((e) => e.studentId === user.id)
-        .map((e) => e.cohortId)
-    );
-    return announcements.filter(
-      (a) => a.cohortId === "all" || myCohortIds.has(a.cohortId)
-    );
-  }, [announcements, cohorts, enrollments, user]);
+  }, [locale]);
 
-  const handlePost = (e: React.FormEvent) => {
+  useEffect(() => {
+    void loadAnnouncements();
+    if (isStaff) {
+      cohortsService
+        .list()
+        .then(setCohorts)
+        .catch(() => {});
+    }
+  }, [loadAnnouncements, isStaff]);
+
+  const handlePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !title.trim() || !body.trim()) return;
-    addAnnouncement({
-      cohortId,
-      title,
-      body,
-      authorName: user.name,
-      authorNameAr: user.nameAr,
-      authorRole: user.role,
-    });
-    setTitle("");
-    setBody("");
-    setCohortId("all");
-    setModalOpen(false);
+    setFormError("");
+    setSubmitting(true);
+    try {
+      const created = await announcementsService.create({
+        cohortId: cohortId === "all" ? null : cohortId,
+        title: title.trim(),
+        body: body.trim(),
+      });
+      setAnnouncements((prev) => [created, ...prev]);
+      setTitle("");
+      setBody("");
+      setCohortId("all");
+      setModalOpen(false);
+      toast.success(
+        locale === "ar" ? "تم نشر الإعلان بنجاح." : "Announcement posted."
+      );
+    } catch (err) {
+      setFormError(formatApiError(err, locale));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!window.confirm(t.common.confirmDelete)) return;
+    try {
+      await announcementsService.remove(id);
+      setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+      toast.success(
+        locale === "ar" ? "تم حذف الإعلان." : "Announcement deleted."
+      );
+    } catch (err) {
+      toast.error(formatApiError(err, locale));
+    }
   };
 
   return (
@@ -78,7 +109,13 @@ export function AnnouncementsPanel() {
         </div>
 
         {isStaff && (
-          <Button size="sm" onClick={() => setModalOpen(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setFormError("");
+              setModalOpen(true);
+            }}
+          >
             <Plus className="h-3.5 w-3.5" />
             <span>{t.announcements.newAnnouncement}</span>
           </Button>
@@ -86,13 +123,24 @@ export function AnnouncementsPanel() {
       </div>
 
       <div className="mt-4 space-y-3">
-        {visibleAnnouncements.length === 0 ? (
+        {loading ? (
+          <TableSkeleton rows={2} cols={1} />
+        ) : loadError ? (
+          <InlineAlert
+            message={loadError}
+            onRetry={() => void loadAnnouncements()}
+            retryLabel={t.common.retry}
+          />
+        ) : announcements.length === 0 ? (
           <p className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
             {t.announcements.empty}
           </p>
         ) : (
-          visibleAnnouncements.map((ann) => {
-            const cohort = cohorts.find((c) => c.id === ann.cohortId);
+          announcements.map((ann) => {
+            const canDelete =
+              user?.role === "admin" ||
+              (user?.role === "mentor" && ann.authorId === user.id);
+
             return (
               <div
                 key={ann.id}
@@ -105,11 +153,11 @@ export function AnnouncementsPanel() {
                         {ann.title}
                       </h3>
                       <Badge variant="brand">
-                        {ann.cohortId === "all"
+                        {!ann.cohortId
                           ? t.announcements.allCohorts
                           : locale === "ar"
-                            ? cohort?.nameAr
-                            : cohort?.name}
+                            ? (ann.cohort?.nameAr ?? "")
+                            : (ann.cohort?.name ?? "")}
                       </Badge>
                     </div>
                     <p className="text-xs leading-relaxed text-slate-600">
@@ -117,10 +165,10 @@ export function AnnouncementsPanel() {
                     </p>
                   </div>
 
-                  {isStaff && (
+                  {canDelete && (
                     <button
                       type="button"
-                      onClick={() => deleteAnnouncement(ann.id)}
+                      onClick={() => void handleDelete(ann.id)}
                       title={t.common.delete}
                       className="cursor-pointer rounded-lg p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
                     >
@@ -151,6 +199,8 @@ export function AnnouncementsPanel() {
         title={t.announcements.newAnnouncement}
       >
         <form onSubmit={handlePost} className="space-y-4">
+          {formError && <InlineAlert message={formError} />}
+
           <div className="space-y-1">
             <label className="text-xs font-medium text-slate-700">
               {t.announcements.cohortLabel}
@@ -199,10 +249,13 @@ export function AnnouncementsPanel() {
               type="button"
               variant="secondary"
               onClick={() => setModalOpen(false)}
+              disabled={submitting}
             >
               {t.common.cancel}
             </Button>
-            <Button type="submit">{t.common.create}</Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? t.common.saving : t.common.create}
+            </Button>
           </div>
         </form>
       </Modal>

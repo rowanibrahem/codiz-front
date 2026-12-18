@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -19,18 +19,16 @@ import { Badge, Card } from "@/components/ui/primitives";
 import { AnnouncementsPanel } from "@/components/dashboard/announcements-panel";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
-import { useStore } from "@/context/store-context";
-import { computeEnrollmentTotals } from "@/data/mock-data";
 import { getNavItemsForRole, type NavKey } from "@/config/navigation";
+import { cohortsService, studentsService } from "@/services/training-service";
+import { financeService } from "@/services/finance-service";
+import { sessionsService } from "@/services/sessions-service";
+import { tasksService } from "@/services/tasks-service";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import type { FinanceKpiSummary, StudentBillingResponse } from "@/types/finance";
+import type { ApiTaskItem } from "@/types/tasks";
 
-function ProgressRing({
-  percent,
-  label,
-}: {
-  percent: number;
-  label: string;
-}) {
+function ProgressRing({ percent, label }: { percent: number; label: string }) {
   const radius = 34;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, percent));
@@ -68,7 +66,11 @@ function ProgressRing({
       <div className="min-w-0">
         <p className="text-xs font-medium text-purple-200/85">{label}</p>
         <p className="mt-0.5 text-sm font-semibold text-white">
-          {clamped >= 80 ? "On Track" : clamped >= 50 ? "In Progress" : "Getting Started"}
+          {clamped >= 80
+            ? "On Track"
+            : clamped >= 50
+              ? "In Progress"
+              : "Getting Started"}
         </p>
       </div>
     </div>
@@ -83,37 +85,160 @@ const MODULE_VISUALS: Record<
     iconColor: string;
   }
 > = {
-  cohorts: {
-    icon: Layers,
-    iconBg: "bg-brand-50",
-    iconColor: "text-brand-700",
-  },
-  students: {
-    icon: Users,
-    iconBg: "bg-sky-50",
-    iconColor: "text-sky-600",
-  },
-  finance: {
-    icon: Wallet,
-    iconBg: "bg-emerald-50",
-    iconColor: "text-emerald-600",
-  },
-  sessions: {
-    icon: CalendarCheck,
-    iconBg: "bg-amber-50",
-    iconColor: "text-amber-600",
-  },
-  tasks: {
-    icon: KanbanSquare,
-    iconBg: "bg-indigo-50",
-    iconColor: "text-indigo-600",
-  },
+  cohorts: { icon: Layers, iconBg: "bg-brand-50", iconColor: "text-brand-700" },
+  students: { icon: Users, iconBg: "bg-sky-50", iconColor: "text-sky-600" },
+  finance: { icon: Wallet, iconBg: "bg-emerald-50", iconColor: "text-emerald-600" },
+  sessions: { icon: CalendarCheck, iconBg: "bg-amber-50", iconColor: "text-amber-600" },
+  tasks: { icon: KanbanSquare, iconBg: "bg-indigo-50", iconColor: "text-indigo-600" },
+};
+
+interface OverviewState {
+  cohortsCount: number;
+  activeCohortsCount: number;
+  studentsCount: number;
+  sessionsCount: number;
+  upcomingSessionsCount: number;
+  avgAttendanceRate: number;
+  tasksCount: number;
+  myTasksTotal: number;
+  myTasksDone: number;
+  reviewQueue: ApiTaskItem[];
+  nextSession: { title: string; titleAr: string; date: string } | null;
+  financeSummary: FinanceKpiSummary | null;
+  studentBilling: StudentBillingResponse | null;
+}
+
+const INITIAL_STATE: OverviewState = {
+  cohortsCount: 0,
+  activeCohortsCount: 0,
+  studentsCount: 0,
+  sessionsCount: 0,
+  upcomingSessionsCount: 0,
+  avgAttendanceRate: 0,
+  tasksCount: 0,
+  myTasksTotal: 0,
+  myTasksDone: 0,
+  reviewQueue: [],
+  nextSession: null,
+  financeSummary: null,
+  studentBilling: null,
 };
 
 export default function DashboardOverviewPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
-  const { cohorts, enrollments, sessions, tasks } = useStore();
+  const [data, setData] = useState<OverviewState>(INITIAL_STATE);
+
+  const loadOverview = useCallback(async () => {
+    if (!user) return;
+    try {
+      if (user.role === "admin") {
+        const [cohorts, students, finSummary, sessRes, tasks] =
+          await Promise.all([
+            cohortsService.list().catch(() => []),
+            studentsService.list().catch(() => []),
+            financeService.getSummary().catch(() => null),
+            sessionsService.list().catch(() => null),
+            tasksService.list().catch(() => []),
+          ]);
+        const nextSes =
+          sessRes?.sessions.find((s) => !s.isLogged) ??
+          sessRes?.sessions[0] ??
+          null;
+        setData({
+          cohortsCount: cohorts.length,
+          activeCohortsCount: cohorts.filter((c) => c.status === "active").length,
+          studentsCount: students.length,
+          sessionsCount: sessRes?.summary.total ?? 0,
+          upcomingSessionsCount: sessRes?.summary.upcoming ?? 0,
+          avgAttendanceRate: sessRes?.summary.avgRate ?? 0,
+          tasksCount: tasks.length,
+          myTasksTotal: 0,
+          myTasksDone: 0,
+          reviewQueue: tasks.filter((tk) => tk.status === "in_review"),
+          nextSession: nextSes
+            ? {
+                title: nextSes.title,
+                titleAr: nextSes.titleAr,
+                date: nextSes.date,
+              }
+            : null,
+          financeSummary: finSummary,
+          studentBilling: null,
+        });
+      } else if (user.role === "mentor") {
+        const [cohorts, students, sessRes, tasks] = await Promise.all([
+          cohortsService.list().catch(() => []),
+          studentsService.list().catch(() => []),
+          sessionsService.list().catch(() => null),
+          tasksService.list().catch(() => []),
+        ]);
+        const nextSes =
+          sessRes?.sessions.find((s) => !s.isLogged) ??
+          sessRes?.sessions[0] ??
+          null;
+        setData({
+          cohortsCount: cohorts.length,
+          activeCohortsCount: cohorts.filter((c) => c.status === "active").length,
+          studentsCount: students.length,
+          sessionsCount: sessRes?.summary.total ?? 0,
+          upcomingSessionsCount: sessRes?.summary.upcoming ?? 0,
+          avgAttendanceRate: sessRes?.summary.avgRate ?? 0,
+          tasksCount: tasks.length,
+          myTasksTotal: 0,
+          myTasksDone: 0,
+          reviewQueue: tasks.filter((tk) => tk.status === "in_review"),
+          nextSession: nextSes
+            ? {
+                title: nextSes.title,
+                titleAr: nextSes.titleAr,
+                date: nextSes.date,
+              }
+            : null,
+          financeSummary: null,
+          studentBilling: null,
+        });
+      } else {
+        const [billing, mySess, myTasks] = await Promise.all([
+          financeService.getMyBilling().catch(() => null),
+          sessionsService.getMySessions().catch(() => null),
+          tasksService.list({ myTasksOnly: true }).catch(() => []),
+        ]);
+        const nextSes =
+          mySess?.sessions.find((s) => !s.myAttendance) ??
+          mySess?.sessions[0] ??
+          null;
+        setData({
+          cohortsCount: 1,
+          activeCohortsCount: 1,
+          studentsCount: 0,
+          sessionsCount: mySess?.sessions.length ?? 0,
+          upcomingSessionsCount:
+            mySess?.sessions.filter((s) => !s.myAttendance).length ?? 0,
+          avgAttendanceRate: mySess?.summary.rate ?? 100,
+          tasksCount: myTasks.length,
+          myTasksTotal: myTasks.length,
+          myTasksDone: myTasks.filter((tk) => tk.status === "done").length,
+          reviewQueue: [],
+          nextSession: nextSes
+            ? {
+                title: nextSes.title,
+                titleAr: nextSes.titleAr,
+                date: nextSes.date,
+              }
+            : null,
+          financeSummary: null,
+          studentBilling: billing,
+        });
+      }
+    } catch {
+      // Non-blocking overview fallback
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
 
   if (!user) return null;
 
@@ -125,91 +250,19 @@ export default function DashboardOverviewPage() {
         ? t.overview.mentorSubtitle
         : t.overview.studentSubtitle;
 
-  const totalNet = enrollments.reduce(
-    (sum, enr) => sum + computeEnrollmentTotals(enr).netPrice,
-    0
-  );
-  const totalCollected = enrollments.reduce(
-    (sum, enr) => sum + computeEnrollmentTotals(enr).totalPaid,
-    0
-  );
-  const totalRemaining = enrollments.reduce(
-    (sum, enr) => sum + computeEnrollmentTotals(enr).remaining,
-    0
-  );
-  const collectionRate =
-    totalNet > 0 ? Math.round((totalCollected / totalNet) * 100) : 0;
-
-  const studentEnrollment =
-    enrollments.find((e) => e.studentId === user.id) ?? enrollments[0];
-  const studentTotals = studentEnrollment
-    ? computeEnrollmentTotals(studentEnrollment)
-    : { netPrice: 0, totalPaid: 0, remaining: 0, percentPaid: 0 };
-
-  const mentorCohortIds = new Set(
-    cohorts.filter((c) => c.mentorId === user.id).map((c) => c.id)
-  );
-  const mentorSessions = sessions.filter((s) => mentorCohortIds.has(s.cohortId));
-  const mentorAttendanceStats = mentorSessions.reduce(
-    (acc, ses) => {
-      for (const a of ses.attendance) {
-        acc.total += 1;
-        if (a.status === "present" || a.status === "late") acc.attended += 1;
-      }
-      return acc;
-    },
-    { attended: 0, total: 0 }
-  );
-  const mentorAvgAttendance =
-    mentorAttendanceStats.total > 0
-      ? Math.round(
-          (mentorAttendanceStats.attended / mentorAttendanceStats.total) * 100
-        )
-      : 100;
-
-  const studentCohortSessions = studentEnrollment
-    ? sessions.filter((s) => s.cohortId === studentEnrollment.cohortId)
-    : [];
-  const studentAttendanceStats = studentCohortSessions.reduce(
-    (acc, ses) => {
-      const rec = ses.attendance.find(
-        (a) => a.studentId === studentEnrollment?.studentId
-      );
-      if (!rec) return acc;
-      acc.total += 1;
-      if (rec.status === "present" || rec.status === "late") acc.attended += 1;
-      return acc;
-    },
-    { attended: 0, total: 0 }
-  );
-  const studentAttendanceRate =
-    studentAttendanceStats.total > 0
-      ? Math.round(
-          (studentAttendanceStats.attended / studentAttendanceStats.total) * 100
-        )
-      : 100;
-
-  const myTasks = tasks.filter((tk) => tk.assigneeIds.includes(user.id));
-  const myDoneTasks = myTasks.filter((tk) => tk.status === "done");
-  const reviewQueueTasks = tasks.filter(
-    (tk) =>
-      tk.status === "in_review" &&
-      (user.role === "admin" || mentorCohortIds.has(tk.cohortId))
-  );
-
   const heroRing =
     user.role === "admin"
       ? {
-          percent: collectionRate,
+          percent: data.financeSummary?.collectionRate ?? 0,
           label: t.modules.finance.kpi.collectionRate,
         }
       : user.role === "mentor"
         ? {
-            percent: mentorAvgAttendance,
+            percent: data.avgAttendanceRate,
             label: t.overview.stats.avgAttendance,
           }
         : {
-            percent: studentAttendanceRate,
+            percent: data.avgAttendanceRate,
             label: t.overview.stats.attendanceRate,
           };
 
@@ -218,25 +271,31 @@ export default function DashboardOverviewPage() {
       ? [
           {
             label: t.overview.stats.activeStudents,
-            value: String(enrollments.length),
+            value: String(data.studentsCount),
             icon: Users,
             iconClass: "bg-brand-50 text-brand-700",
           },
           {
             label: t.overview.stats.totalCollected,
-            value: formatCurrency(totalCollected, locale),
+            value: formatCurrency(
+              data.financeSummary?.totalCollected ?? 0,
+              locale
+            ),
             icon: Wallet,
             iconClass: "bg-emerald-50 text-emerald-600",
           },
           {
             label: t.overview.stats.remainingBalance,
-            value: formatCurrency(totalRemaining, locale),
+            value: formatCurrency(
+              data.financeSummary?.totalRemaining ?? 0,
+              locale
+            ),
             icon: AlertCircle,
             iconClass: "bg-amber-50 text-amber-600",
           },
           {
             label: t.overview.stats.activeCohorts,
-            value: String(cohorts.filter((c) => c.status === "active").length),
+            value: String(data.activeCohortsCount),
             icon: Layers,
             iconClass: "bg-sky-50 text-sky-600",
           },
@@ -245,29 +304,25 @@ export default function DashboardOverviewPage() {
         ? [
             {
               label: t.overview.stats.assignedStudents,
-              value: String(
-                enrollments.filter((e) => e.mentorId === user.id).length
-              ),
+              value: String(data.studentsCount),
               icon: Users,
               iconClass: "bg-brand-50 text-brand-700",
             },
             {
               label: t.overview.stats.pendingReviews,
-              value: String(reviewQueueTasks.length),
+              value: String(data.reviewQueue.length),
               icon: GitPullRequest,
               iconClass: "bg-amber-50 text-amber-600",
             },
             {
               label: t.overview.stats.avgAttendance,
-              value: `${mentorAvgAttendance}%`,
+              value: `${data.avgAttendanceRate}%`,
               icon: CalendarCheck,
               iconClass: "bg-emerald-50 text-emerald-600",
             },
             {
               label: t.overview.stats.upcomingSessions,
-              value: String(
-                mentorSessions.filter((s) => s.attendance.length === 0).length
-              ),
+              value: String(data.upcomingSessionsCount),
               icon: Clock,
               iconClass: "bg-sky-50 text-sky-600",
             },
@@ -275,25 +330,25 @@ export default function DashboardOverviewPage() {
         : [
             {
               label: t.overview.stats.amountPaid,
-              value: formatCurrency(studentTotals.totalPaid, locale),
+              value: formatCurrency(data.studentBilling?.totalPaid ?? 0, locale),
               icon: Wallet,
               iconClass: "bg-emerald-50 text-emerald-600",
             },
             {
               label: t.overview.stats.myRemaining,
-              value: formatCurrency(studentTotals.remaining, locale),
+              value: formatCurrency(data.studentBilling?.remaining ?? 0, locale),
               icon: AlertCircle,
               iconClass: "bg-amber-50 text-amber-600",
             },
             {
               label: t.overview.stats.attendanceRate,
-              value: `${studentAttendanceRate}%`,
+              value: `${data.avgAttendanceRate}%`,
               icon: CalendarCheck,
               iconClass: "bg-brand-50 text-brand-700",
             },
             {
               label: t.overview.stats.completedTasks,
-              value: `${myDoneTasks.length}/${myTasks.length}`,
+              value: `${data.myTasksDone}/${data.myTasksTotal}`,
               icon: CheckCircle2,
               iconClass: "bg-indigo-50 text-indigo-600",
             },
@@ -305,22 +360,18 @@ export default function DashboardOverviewPage() {
   );
 
   const moduleCount = (key: Exclude<NavKey, "overview">): string => {
-    if (key === "cohorts") return String(cohorts.length);
-    if (key === "students") return String(enrollments.length);
-    if (key === "sessions") return String(sessions.length);
-    if (key === "tasks") return String(tasks.length);
-    return `${collectionRate}%`;
+    if (key === "cohorts") return String(data.cohortsCount);
+    if (key === "students") return String(data.studentsCount);
+    if (key === "sessions") return String(data.sessionsCount);
+    if (key === "tasks") return String(data.tasksCount);
+    if (user.role === "admin") {
+      return `${data.financeSummary?.collectionRate ?? 0}%`;
+    }
+    if (user.role === "student") {
+      return `${data.studentBilling?.percentPaid ?? 0}%`;
+    }
+    return "50%";
   };
-
-  const relevantSessions =
-    user.role === "student"
-      ? studentCohortSessions
-      : user.role === "mentor"
-        ? mentorSessions
-        : sessions;
-  const nextSession =
-    relevantSessions.find((s) => s.attendance.length === 0) ??
-    relevantSessions[0];
 
   return (
     <div className="space-y-6">
@@ -427,7 +478,7 @@ export default function DashboardOverviewPage() {
 
         {/* Right Spotlight Column */}
         <div className="space-y-4">
-          {nextSession && (
+          {data.nextSession && (
             <Card interactive className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900">
@@ -438,12 +489,14 @@ export default function DashboardOverviewPage() {
                 </Badge>
               </div>
               <p className="mt-3 text-sm font-semibold text-slate-800">
-                {locale === "ar" ? nextSession.titleAr : nextSession.title}
+                {locale === "ar"
+                  ? data.nextSession.titleAr
+                  : data.nextSession.title}
               </p>
               <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
                 <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 tabular-nums">
                   <Calendar className="h-3.5 w-3.5 text-brand-600" />
-                  {formatDate(nextSession.date, locale)}
+                  {formatDate(data.nextSession.date, locale)}
                 </span>
                 <Link
                   href="/sessions"
@@ -455,7 +508,7 @@ export default function DashboardOverviewPage() {
             </Card>
           )}
 
-          {user.role === "student" && studentEnrollment && (
+          {user.role === "student" && data.studentBilling && (
             <Card className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900">
@@ -472,7 +525,7 @@ export default function DashboardOverviewPage() {
               <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-brand-100">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-brand-800 to-brand-500 transition-all"
-                  style={{ width: `${studentTotals.percentPaid}%` }}
+                  style={{ width: `${data.studentBilling.percentPaid}%` }}
                 />
               </div>
 
@@ -480,37 +533,37 @@ export default function DashboardOverviewPage() {
                 <div className="flex justify-between text-slate-600">
                   <span>{t.overview.coursePrice}</span>
                   <span className="font-semibold text-slate-900 tabular-nums">
-                    {formatCurrency(studentEnrollment.basePrice, locale)}
+                    {formatCurrency(data.studentBilling.basePrice, locale)}
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-600">
                   <span>{t.overview.discountApplied}</span>
                   <span className="font-semibold text-emerald-700 tabular-nums">
-                    -{formatCurrency(studentEnrollment.discountAmount, locale)}
+                    -{formatCurrency(data.studentBilling.discountAmount, locale)}
                   </span>
                 </div>
                 <div className="flex justify-between border-t border-slate-100 pt-2.5 text-sm font-bold">
                   <span className="text-slate-800">{t.overview.remaining}</span>
                   <span className="text-brand-800 tabular-nums">
-                    {formatCurrency(studentTotals.remaining, locale)}
+                    {formatCurrency(data.studentBilling.remaining, locale)}
                   </span>
                 </div>
               </div>
             </Card>
           )}
 
-          {user.role !== "student" && reviewQueueTasks.length > 0 && (
+          {user.role !== "student" && data.reviewQueue.length > 0 && (
             <Card className="p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900">
                   {t.overview.stats.pendingReviews}
                 </h2>
                 <Badge variant="warning" dot>
-                  {reviewQueueTasks.length}
+                  {data.reviewQueue.length}
                 </Badge>
               </div>
               <div className="mt-3 space-y-2">
-                {reviewQueueTasks.slice(0, 3).map((task) => (
+                {data.reviewQueue.slice(0, 3).map((task) => (
                   <Link
                     key={task.id}
                     href="/tasks"
@@ -533,7 +586,7 @@ export default function DashboardOverviewPage() {
         </div>
       </div>
 
-      {/* Cohort Announcements */}
+      {/* Cohort Announcements (Live API) */}
       <AnnouncementsPanel />
     </div>
   );

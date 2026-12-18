@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/context/i18n-context";
 import { cn, formatDate } from "@/lib/utils";
-import type { StudentProfile, TaskItem, TaskPriority } from "@/types";
+import type { TaskPriority } from "@/types";
+import type { ApiTaskItem } from "@/types/tasks";
 
 const PRIORITY_DOT: Record<TaskPriority, string> = {
   high: "bg-rose-500",
@@ -37,8 +38,7 @@ const LABEL_COLORS: Record<string, string> = {
 };
 
 interface TaskCardContentProps {
-  task: TaskItem;
-  assignees: StudentProfile[];
+  task: ApiTaskItem;
   isDragging?: boolean;
   canDrag?: boolean;
   onClick?: () => void;
@@ -46,12 +46,13 @@ interface TaskCardContentProps {
 
 export function TaskCardContent({
   task,
-  assignees,
   isDragging = false,
   canDrag = true,
   onClick,
 }: TaskCardContentProps) {
   const { t, locale } = useI18n();
+  const assignees = task.assignees ?? [];
+  const commentsCount = task.commentsCount ?? task.comments?.length ?? 0;
 
   return (
     <div
@@ -130,10 +131,10 @@ export function TaskCardContent({
               <GitPullRequest className="h-3.5 w-3.5" />
             </span>
           )}
-          {task.comments.length > 0 && (
+          {commentsCount > 0 && (
             <span className="inline-flex items-center gap-0.5 text-slate-500">
               <MessageSquare className="h-3 w-3" />
-              {task.comments.length}
+              {commentsCount}
             </span>
           )}
         </div>
@@ -161,15 +162,13 @@ export function TaskCardContent({
 }
 
 interface DraggableTaskCardProps {
-  task: TaskItem;
-  assignees: StudentProfile[];
+  task: ApiTaskItem;
   canDrag: boolean;
   onClick: () => void;
 }
 
 export function DraggableTaskCard({
   task,
-  assignees,
   canDrag,
   onClick,
 }: DraggableTaskCardProps) {
@@ -191,12 +190,7 @@ export function DraggableTaskCard({
       {...attributes}
       className={cn(isDragging && "opacity-35")}
     >
-      <TaskCardContent
-        task={task}
-        assignees={assignees}
-        canDrag={canDrag}
-        onClick={onClick}
-      />
+      <TaskCardContent task={task} canDrag={canDrag} onClick={onClick} />
     </div>
   );
 }

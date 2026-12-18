@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Calendar,
   Check,
@@ -17,13 +17,23 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
+import { InlineAlert, TableSkeleton } from "@/components/ui/feedback";
 import { StudentSessionsView } from "@/components/sessions/student-sessions-view";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
-import { useStore } from "@/context/store-context";
+import { useToast } from "@/context/toast-context";
+import { formatApiError } from "@/lib/api-client";
+import { sessionsService } from "@/services/sessions-service";
+import { cohortsService } from "@/services/training-service";
 import { exportToCsv } from "@/lib/export";
 import { cn, formatDate } from "@/lib/utils";
-import type { AttendanceStatus, SessionAttendanceRecord } from "@/types";
+import type { AttendanceStatus } from "@/types";
+import type {
+  SessionDetailResponse,
+  SessionListItem,
+  SessionsListResponse,
+} from "@/types/sessions";
+import type { CohortWithStats } from "@/types/training";
 
 const ATTENDANCE_OPTIONS: AttendanceStatus[] = [
   "present",
@@ -39,139 +49,136 @@ const ACTIVE_STATUS_STYLE: Record<AttendanceStatus, string> = {
   absent: "bg-rose-600 text-white border-rose-600",
 };
 
+interface DraftRecord {
+  studentId: string;
+  status: AttendanceStatus;
+  feedback: string;
+  rating?: number | null;
+}
+
 export default function SessionsPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
-  const {
-    cohorts,
-    students,
-    enrollments,
-    sessions,
-    addSession,
-    updateSessionLinks,
-    saveSessionAttendance,
-    deleteSession,
-  } = useStore();
+  const toast = useToast();
 
-  const isMentor = user?.role === "mentor";
+  const isStaff = user?.role === "admin" || user?.role === "mentor";
 
-  // Cohorts visible to current user
-  const visibleCohorts = useMemo(() => {
-    if (isMentor) {
-      return cohorts.filter((c) => c.mentorId === user?.id);
-    }
-    return cohorts;
-  }, [cohorts, isMentor, user?.id]);
-
-  const visibleCohortIds = useMemo(
-    () => new Set(visibleCohorts.map((c) => c.id)),
-    [visibleCohorts]
-  );
+  const [cohorts, setCohorts] = useState<CohortWithStats[]>([]);
+  const [listData, setListData] = useState<SessionsListResponse>({
+    summary: { total: 0, logged: 0, upcoming: 0, avgRate: 0 },
+    sessions: [],
+  });
+  const [loadingList, setLoadingList] = useState(true);
+  const [listError, setListError] = useState("");
 
   const [search, setSearch] = useState("");
   const [cohortFilter, setCohortFilter] = useState("all");
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
+    null
+  );
 
-  // Draft attendance map for the selected session
-  const [draftMap, setDraftMap] = useState<
-    Record<string, SessionAttendanceRecord>
-  >({});
+  // Selected session detail & roster
+  const [detail, setDetail] = useState<SessionDetailResponse | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState("");
+
+  // Draft attendance map
+  const [draftMap, setDraftMap] = useState<Record<string, DraftRecord>>({});
+  const [savingAttendance, setSavingAttendance] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
 
   // Edit links inline state
   const [editingLinks, setEditingLinks] = useState(false);
   const [recordingInput, setRecordingInput] = useState("");
   const [materialsInput, setMaterialsInput] = useState("");
+  const [savingLinks, setSavingLinks] = useState(false);
 
   // New session modal state
   const [modalOpen, setModalOpen] = useState(false);
-  const [newCohortId, setNewCohortId] = useState(visibleCohorts[0]?.id ?? "");
+  const [createError, setCreateError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [newCohortId, setNewCohortId] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newTitleAr, setNewTitleAr] = useState("");
   const [newDate, setNewDate] = useState(new Date().toISOString().slice(0, 10));
   const [newRecordingUrl, setNewRecordingUrl] = useState("");
   const [newMaterialsUrl, setNewMaterialsUrl] = useState("");
 
-  const scopedSessions = useMemo(() => {
-    return sessions
-      .filter((s) => visibleCohortIds.has(s.cohortId))
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [sessions, visibleCohortIds]);
-
-  const filteredSessions = useMemo(() => {
-    return scopedSessions.filter((s) => {
-      if (cohortFilter !== "all" && s.cohortId !== cohortFilter) return false;
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const matches =
-          s.title.toLowerCase().includes(q) ||
-          s.titleAr.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-      return true;
-    });
-  }, [scopedSessions, cohortFilter, search]);
-
-  // Auto-select first session if none selected or current no longer in list
-  const activeSession = useMemo(() => {
-    if (selectedSessionId) {
-      const found = filteredSessions.find((s) => s.id === selectedSessionId);
-      if (found) return found;
-    }
-    return filteredSessions[0] ?? null;
-  }, [filteredSessions, selectedSessionId]);
-
-  // Enrolled students for the active session's cohort (exclude dropped students)
-  const cohortStudents = useMemo(() => {
-    if (!activeSession) return [];
-    const enrs = enrollments.filter(
-      (e) => e.cohortId === activeSession.cohortId && e.status !== "dropped"
-    );
-    return enrs
-      .map((enr) => students.find((st) => st.id === enr.studentId))
-      .filter((st): st is NonNullable<typeof st> => Boolean(st));
-  }, [activeSession, enrollments, students]);
-
-  // Sync draft attendance & links whenever selected session changes
   useEffect(() => {
-    if (!activeSession) return;
-    const nextMap: Record<string, SessionAttendanceRecord> = {};
-    for (const student of cohortStudents) {
-      const existing = activeSession.attendance.find(
-        (a) => a.studentId === student.id
-      );
-      nextMap[student.id] = existing ?? {
-        studentId: student.id,
-        status: "present",
-        feedback: "",
-      };
+    if (!isStaff) return;
+    cohortsService
+      .list()
+      .then(setCohorts)
+      .catch(() => {});
+  }, [isStaff]);
+
+  const loadSessions = useCallback(async () => {
+    if (!isStaff) return;
+    setLoadingList(true);
+    setListError("");
+    try {
+      const res = await sessionsService.list({
+        cohortId: cohortFilter,
+        search,
+      });
+      setListData(res);
+      setSelectedSessionId((prev) => {
+        if (prev && res.sessions.some((s) => s.id === prev)) return prev;
+        return res.sessions[0]?.id ?? null;
+      });
+    } catch (err) {
+      setListError(formatApiError(err, locale));
+    } finally {
+      setLoadingList(false);
     }
-    setDraftMap(nextMap);
-    setRecordingInput(activeSession.recordingUrl ?? "");
-    setMaterialsInput(activeSession.materialsUrl ?? "");
-    setEditingLinks(false);
-    setJustSaved(false);
-  }, [activeSession, cohortStudents]);
+  }, [isStaff, cohortFilter, search, locale]);
 
-  // KPI metrics
-  const kpis = useMemo(() => {
-    const total = scopedSessions.length;
-    const logged = scopedSessions.filter((s) => s.attendance.length > 0).length;
-    const upcoming = total - logged;
+  useEffect(() => {
+    if (!isStaff) return;
+    const timer = setTimeout(() => {
+      void loadSessions();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [isStaff, loadSessions]);
 
-    let attended = 0;
-    let totalRecords = 0;
-    for (const s of scopedSessions) {
-      for (const a of s.attendance) {
-        totalRecords += 1;
-        if (a.status === "present" || a.status === "late") attended += 1;
+  const loadSessionDetail = useCallback(
+    async (sessionId: string) => {
+      setLoadingDetail(true);
+      setDetailError("");
+      setJustSaved(false);
+      setEditingLinks(false);
+      try {
+        const res = await sessionsService.getDetail(sessionId);
+        setDetail(res);
+        setRecordingInput(res.session.recordingUrl ?? "");
+        setMaterialsInput(res.session.materialsUrl ?? "");
+
+        const nextDraft: Record<string, DraftRecord> = {};
+        for (const row of res.roster) {
+          nextDraft[row.student.id] = {
+            studentId: row.student.id,
+            status: row.attendance?.status ?? "present",
+            feedback: row.attendance?.feedback ?? "",
+            rating: row.attendance?.rating ?? null,
+          };
+        }
+        setDraftMap(nextDraft);
+      } catch (err) {
+        setDetailError(formatApiError(err, locale));
+      } finally {
+        setLoadingDetail(false);
       }
-    }
-    const avgRate =
-      totalRecords > 0 ? Math.round((attended / totalRecords) * 100) : 0;
+    },
+    [locale]
+  );
 
-    return { total, logged, upcoming, avgRate };
-  }, [scopedSessions]);
+  useEffect(() => {
+    if (!isStaff || !selectedSessionId) {
+      setDetail(null);
+      return;
+    }
+    void loadSessionDetail(selectedSessionId);
+  }, [isStaff, selectedSessionId, loadSessionDetail]);
 
   if (user?.role === "student") {
     return <StudentSessionsView />;
@@ -179,25 +186,35 @@ export default function SessionsPage() {
 
   const updateStudentDraft = (
     studentId: string,
-    patch: Partial<SessionAttendanceRecord>
+    patch: Partial<DraftRecord>
   ) => {
     setJustSaved(false);
     setDraftMap((prev) => ({
       ...prev,
       [studentId]: {
-        ...(prev[studentId] ?? { studentId, status: "present" }),
+        ...(prev[studentId] ?? {
+          studentId,
+          status: "present",
+          feedback: "",
+          rating: null,
+        }),
         ...patch,
       },
     }));
   };
 
   const handleMarkAllPresent = () => {
+    if (!detail) return;
     setJustSaved(false);
     setDraftMap((prev) => {
       const next = { ...prev };
-      for (const st of cohortStudents) {
-        next[st.id] = {
-          ...(next[st.id] ?? { studentId: st.id }),
+      for (const row of detail.roster) {
+        next[row.student.id] = {
+          ...(next[row.student.id] ?? {
+            studentId: row.student.id,
+            feedback: "",
+            rating: null,
+          }),
           status: "present",
         };
       }
@@ -205,56 +222,108 @@ export default function SessionsPage() {
     });
   };
 
-  const handleSaveAttendance = () => {
-    if (!activeSession) return;
-    const records: SessionAttendanceRecord[] = cohortStudents.map((st) => {
-      const rec = draftMap[st.id];
-      return {
-        studentId: st.id,
-        status: rec?.status ?? "present",
-        feedback: rec?.feedback?.trim() || undefined,
-        rating: rec?.rating,
-      };
-    });
-    saveSessionAttendance(activeSession.id, records);
-    setJustSaved(true);
-    setTimeout(() => setJustSaved(false), 2500);
+  const handleSaveAttendance = async () => {
+    if (!detail) return;
+    setSavingAttendance(true);
+    try {
+      const records = detail.roster.map((row) => {
+        const d = draftMap[row.student.id];
+        return {
+          studentId: row.student.id,
+          status: d?.status ?? "present",
+          feedback: d?.feedback.trim() || null,
+          rating: d?.rating ?? null,
+        };
+      });
+      await sessionsService.saveAttendance(detail.session.id, records);
+      setJustSaved(true);
+      toast.success(
+        locale === "ar"
+          ? "تم حفظ الحضور والفيدباك بنجاح."
+          : "Attendance and feedback saved."
+      );
+      await loadSessions();
+    } catch (err) {
+      toast.error(formatApiError(err, locale));
+    } finally {
+      setSavingAttendance(false);
+    }
   };
 
-  const handleSaveLinks = (e: React.FormEvent) => {
+  const handleSaveLinks = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeSession) return;
-    updateSessionLinks(activeSession.id, {
-      recordingUrl: recordingInput,
-      materialsUrl: materialsInput,
-    });
-    setEditingLinks(false);
+    if (!detail) return;
+    setSavingLinks(true);
+    try {
+      await sessionsService.update(detail.session.id, {
+        recordingUrl: recordingInput.trim() || null,
+        materialsUrl: materialsInput.trim() || null,
+      });
+      setEditingLinks(false);
+      toast.success(
+        locale === "ar" ? "تم تحديث لينكات السيشن." : "Session links updated."
+      );
+      await Promise.all([
+        loadSessionDetail(detail.session.id),
+        loadSessions(),
+      ]);
+    } catch (err) {
+      toast.error(formatApiError(err, locale));
+    } finally {
+      setSavingLinks(false);
+    }
   };
 
-  const handleCreateSession = (e: React.FormEvent) => {
+  const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetCohort = newCohortId || visibleCohorts[0]?.id;
+    setCreateError("");
+    const targetCohort = newCohortId || cohorts[0]?.id;
     if (!targetCohort || !newTitle.trim()) return;
 
-    const id = addSession({
-      cohortId: targetCohort,
-      title: newTitle,
-      titleAr: newTitleAr,
-      date: newDate,
-      recordingUrl: newRecordingUrl,
-      materialsUrl: newMaterialsUrl,
-    });
+    setCreating(true);
+    try {
+      const created = await sessionsService.create({
+        cohortId: targetCohort,
+        title: newTitle.trim(),
+        titleAr: newTitleAr.trim() || newTitle.trim(),
+        date: newDate,
+        recordingUrl: newRecordingUrl.trim() || null,
+        materialsUrl: newMaterialsUrl.trim() || null,
+      });
+      setNewTitle("");
+      setNewTitleAr("");
+      setNewRecordingUrl("");
+      setNewMaterialsUrl("");
+      setModalOpen(false);
+      toast.success(
+        locale === "ar" ? "تم إضافة السيشن بنجاح." : "Session scheduled."
+      );
+      await loadSessions();
+      if (created?.id) setSelectedSessionId(created.id);
+    } catch (err) {
+      setCreateError(formatApiError(err, locale));
+    } finally {
+      setCreating(false);
+    }
+  };
 
-    setSelectedSessionId(id);
-    setNewTitle("");
-    setNewTitleAr("");
-    setNewRecordingUrl("");
-    setNewMaterialsUrl("");
-    setModalOpen(false);
+  const handleDeleteSession = async (sessionId: string) => {
+    if (!window.confirm(t.common.confirmDelete)) return;
+    try {
+      await sessionsService.remove(sessionId);
+      setSelectedSessionId(null);
+      setDetail(null);
+      toast.success(
+        locale === "ar" ? "تم حذف السيشن بنجاح." : "Session deleted."
+      );
+      await loadSessions();
+    } catch (err) {
+      toast.error(formatApiError(err, locale));
+    }
   };
 
   const handleExportSessionCsv = () => {
-    if (!activeSession) return;
+    if (!detail) return;
     const headers = [
       t.modules.students.table.student,
       t.modules.students.form.email,
@@ -262,27 +331,30 @@ export default function SessionsPage() {
       t.modules.sessions.sheet.ratingLabel,
       t.modules.sessions.sheet.mentorFeedbackTitle,
     ];
-    const rows = cohortStudents.map((st) => {
-      const rec = draftMap[st.id];
+    const rows = detail.roster.map((row) => {
+      const rec = draftMap[row.student.id];
       return [
-        locale === "ar" ? st.nameAr : st.name,
-        st.email,
-        rec ? t.modules.sessions.status[rec.status] : t.modules.sessions.status.pending,
+        locale === "ar" ? row.student.nameAr : row.student.name,
+        row.student.email,
+        rec
+          ? t.modules.sessions.status[rec.status]
+          : t.modules.sessions.status.pending,
         rec?.rating ?? "",
         rec?.feedback ?? "",
       ];
     });
-    exportToCsv(`codiz-attendance-${activeSession.date}.csv`, headers, rows);
+    exportToCsv(`codiz-attendance-${detail.session.date}.csv`, headers, rows);
   };
 
-  const activeCohort = cohorts.find((c) => c.id === activeSession?.cohortId);
+  const activeSessionSummary: SessionListItem | undefined =
+    listData.sessions.find((s) => s.id === detail?.session.id);
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">
             {t.modules.sessions.title}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
@@ -292,7 +364,8 @@ export default function SessionsPage() {
 
         <Button
           onClick={() => {
-            setNewCohortId(visibleCohorts[0]?.id ?? "");
+            setCreateError("");
+            setNewCohortId(cohorts[0]?.id ?? "");
             setModalOpen(true);
           }}
         >
@@ -308,32 +381,32 @@ export default function SessionsPage() {
             <p className="text-xs font-medium text-slate-500">
               {t.modules.sessions.kpi.totalSessions}
             </p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
-              {kpis.total}
+            <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {listData.summary.total}
             </p>
           </div>
           <div className="p-5">
             <p className="text-xs font-medium text-slate-500">
               {t.modules.sessions.kpi.loggedSessions}
             </p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
-              {kpis.logged}
+            <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {listData.summary.logged}
             </p>
           </div>
           <div className="p-5">
             <p className="text-xs font-medium text-slate-500">
               {t.modules.sessions.kpi.upcomingSessions}
             </p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight text-brand-800 tabular-nums">
-              {kpis.upcoming}
+            <p className="mt-2 text-2xl font-bold tracking-tight text-brand-800 tabular-nums">
+              {listData.summary.upcoming}
             </p>
           </div>
           <div className="p-5">
             <p className="text-xs font-medium text-slate-500">
               {t.modules.sessions.kpi.avgAttendance}
             </p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight text-emerald-700 tabular-nums">
-              {kpis.avgRate}%
+            <p className="mt-2 text-2xl font-bold tracking-tight text-emerald-700 tabular-nums">
+              {listData.summary.avgRate}%
             </p>
           </div>
         </div>
@@ -357,7 +430,7 @@ export default function SessionsPage() {
           className="w-full sm:w-52"
         >
           <option value="all">{t.common.allCohorts}</option>
-          {visibleCohorts.map((c) => (
+          {cohorts.map((c) => (
             <option key={c.id} value={c.id}>
               {locale === "ar" ? c.nameAr : c.name}
             </option>
@@ -365,67 +438,97 @@ export default function SessionsPage() {
         </Select>
       </div>
 
+      {listError && (
+        <InlineAlert
+          message={listError}
+          onRetry={() => void loadSessions()}
+          retryLabel={t.common.retry}
+        />
+      )}
+
       {/* Master-Detail Split Workspace */}
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left/Start: Sessions List */}
         <Card className="overflow-hidden lg:col-span-4">
-          <div className="divide-y divide-slate-100">
-            {filteredSessions.length === 0 ? (
-              <div className="px-5 py-12 text-center text-sm text-slate-500">
-                {t.common.noResults}
-              </div>
-            ) : (
-              filteredSessions.map((session) => {
-                const cohort = cohorts.find((c) => c.id === session.cohortId);
-                const isSelected = activeSession?.id === session.id;
-                const presentOrLate = session.attendance.filter(
-                  (a) => a.status === "present" || a.status === "late"
-                ).length;
-                const isLogged = session.attendance.length > 0;
+          {loadingList ? (
+            <TableSkeleton rows={4} cols={1} />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {listData.sessions.length === 0 ? (
+                <div className="px-5 py-12 text-center text-sm text-slate-500">
+                  {t.common.noResults}
+                </div>
+              ) : (
+                listData.sessions.map((session) => {
+                  const isSelected = selectedSessionId === session.id;
+                  const cohortObj =
+                    session.cohort ??
+                    cohorts.find((c) => c.id === session.cohortId);
 
-                return (
-                  <button
-                    key={session.id}
-                    type="button"
-                    onClick={() => setSelectedSessionId(session.id)}
-                    className={cn(
-                      "flex w-full cursor-pointer flex-col gap-2 px-4 py-4 text-start transition",
-                      isSelected
-                        ? "bg-brand-50/60 ring-1 ring-inset ring-brand-200"
-                        : "hover:bg-slate-50"
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-semibold text-slate-900">
-                        {locale === "ar" ? session.titleAr : session.title}
-                      </p>
-                      {isLogged ? (
-                        <Badge variant="success" className="shrink-0 tabular-nums">
-                          {presentOrLate}/{session.attendance.length}
-                        </Badge>
-                      ) : (
-                        <Badge variant="neutral" className="shrink-0">
-                          {t.modules.sessions.status.pending}
-                        </Badge>
+                  return (
+                    <button
+                      key={session.id}
+                      type="button"
+                      onClick={() => setSelectedSessionId(session.id)}
+                      className={cn(
+                        "flex w-full cursor-pointer flex-col gap-2 px-4 py-4 text-start transition",
+                        isSelected
+                          ? "bg-brand-50/60 ring-1 ring-inset ring-brand-200"
+                          : "hover:bg-slate-50"
                       )}
-                    </div>
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-semibold text-slate-900">
+                          {locale === "ar" ? session.titleAr : session.title}
+                        </p>
+                        {session.isLogged ? (
+                          <Badge
+                            variant="success"
+                            className="shrink-0 tabular-nums"
+                          >
+                            {session.presentOrLateCount}/
+                            {session.attendanceCount}
+                          </Badge>
+                        ) : (
+                          <Badge variant="neutral" className="shrink-0">
+                            {t.modules.sessions.status.pending}
+                          </Badge>
+                        )}
+                      </div>
 
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>{locale === "ar" ? cohort?.nameAr : cohort?.name}</span>
-                      <span className="tabular-nums">
-                        {formatDate(session.date, locale)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
+                      <div className="flex items-center justify-between text-xs text-slate-500">
+                        <span>
+                          {locale === "ar"
+                            ? cohortObj?.nameAr
+                            : cohortObj?.name}
+                        </span>
+                        <span className="tabular-nums">
+                          {formatDate(session.date, locale)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
         </Card>
 
         {/* Right/End: Fast Attendance & Feedback Sheet */}
         <Card className="overflow-hidden lg:col-span-8">
-          {!activeSession ? (
+          {loadingDetail ? (
+            <TableSkeleton rows={5} cols={2} />
+          ) : detailError ? (
+            <div className="p-5">
+              <InlineAlert
+                message={detailError}
+                onRetry={() =>
+                  selectedSessionId && void loadSessionDetail(selectedSessionId)
+                }
+                retryLabel={t.common.retry}
+              />
+            </div>
+          ) : !detail ? (
             <div className="flex h-full min-h-[320px] items-center justify-center p-8 text-center text-sm text-slate-500">
               {t.modules.sessions.sheet.selectPrompt}
             </div>
@@ -435,44 +538,46 @@ export default function SessionsPage() {
               <div className="border-b border-slate-100 p-5">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                   <div>
-                    <h2 className="text-base font-semibold text-slate-900">
+                    <h2 className="text-base font-bold text-slate-900">
                       {locale === "ar"
-                        ? activeSession.titleAr
-                        : activeSession.title}
+                        ? detail.session.titleAr
+                        : detail.session.title}
                     </h2>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span>
                         {locale === "ar"
-                          ? activeCohort?.nameAr
-                          : activeCohort?.name}
+                          ? (detail.session.cohort?.nameAr ??
+                            activeSessionSummary?.cohort?.nameAr)
+                          : (detail.session.cohort?.name ??
+                            activeSessionSummary?.cohort?.name)}
                       </span>
                       <span>·</span>
                       <span className="inline-flex items-center gap-1 tabular-nums">
                         <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                        {formatDate(activeSession.date, locale)}
+                        {formatDate(detail.session.date, locale)}
                       </span>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {activeSession.recordingUrl && (
+                    {detail.session.recordingUrl && (
                       <a
-                        href={activeSession.recordingUrl}
+                        href={detail.session.recordingUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
                         <Video className="h-3.5 w-3.5 text-slate-500" />
                         <span>{t.modules.sessions.actions.recording}</span>
                         <ExternalLink className="h-3 w-3 opacity-60" />
                       </a>
                     )}
-                    {activeSession.materialsUrl && (
+                    {detail.session.materialsUrl && (
                       <a
-                        href={activeSession.materialsUrl}
+                        href={detail.session.materialsUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
                         <FileText className="h-3.5 w-3.5 text-slate-500" />
                         <span>{t.modules.sessions.actions.materials}</span>
@@ -497,12 +602,7 @@ export default function SessionsPage() {
                     </Button>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (window.confirm(t.common.confirmDelete)) {
-                          deleteSession(activeSession.id);
-                          setSelectedSessionId(null);
-                        }
-                      }}
+                      onClick={() => void handleDeleteSession(detail.session.id)}
                       title={t.common.delete}
                       className="cursor-pointer rounded-xl border border-slate-200 bg-white p-1.5 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                     >
@@ -518,11 +618,13 @@ export default function SessionsPage() {
                     className="mt-4 grid gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2"
                   >
                     <Input
+                      type="url"
                       value={recordingInput}
                       onChange={(e) => setRecordingInput(e.target.value)}
                       placeholder={t.modules.sessions.form.recordingUrl}
                     />
                     <Input
+                      type="url"
                       value={materialsInput}
                       onChange={(e) => setMaterialsInput(e.target.value)}
                       placeholder={t.modules.sessions.form.materialsUrl}
@@ -533,11 +635,12 @@ export default function SessionsPage() {
                         size="sm"
                         variant="secondary"
                         onClick={() => setEditingLinks(false)}
+                        disabled={savingLinks}
                       >
                         {t.common.cancel}
                       </Button>
-                      <Button type="submit" size="sm">
-                        {t.common.save}
+                      <Button type="submit" size="sm" disabled={savingLinks}>
+                        {savingLinks ? t.common.saving : t.common.save}
                       </Button>
                     </div>
                   </form>
@@ -548,12 +651,12 @@ export default function SessionsPage() {
               <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/60 px-5 py-2.5">
                 <span className="text-xs font-medium text-slate-600">
                   {t.modules.sessions.sheet.studentsInCohort} (
-                  <span className="tabular-nums">{cohortStudents.length}</span>)
+                  <span className="tabular-nums">{detail.roster.length}</span>)
                 </span>
                 <button
                   type="button"
                   onClick={handleMarkAllPresent}
-                  className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-brand-700 hover:underline"
+                  className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-brand-700 hover:underline"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                   <span>{t.modules.sessions.actions.markAllPresent}</span>
@@ -562,28 +665,28 @@ export default function SessionsPage() {
 
               {/* Attendance & Feedback Rows */}
               <div className="flex-1 divide-y divide-slate-100">
-                {cohortStudents.length === 0 ? (
+                {detail.roster.length === 0 ? (
                   <div className="px-5 py-12 text-center text-sm text-slate-500">
                     {t.modules.sessions.sheet.noStudentsInCohort}
                   </div>
                 ) : (
-                  cohortStudents.map((student) => {
+                  detail.roster.map(({ student }) => {
                     const draft = draftMap[student.id] ?? {
                       studentId: student.id,
                       status: "present" as AttendanceStatus,
                       feedback: "",
+                      rating: null,
                     };
 
                     return (
                       <div key={student.id} className="space-y-3 p-5">
                         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                          {/* Student Identity */}
                           <div className="flex items-center gap-3">
                             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-semibold text-brand-800">
                               {student.avatarInitials}
                             </span>
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-900">
+                              <p className="text-sm font-semibold text-slate-900">
                                 {locale === "ar" ? student.nameAr : student.name}
                               </p>
                               <p className="text-xs text-slate-500">
@@ -592,7 +695,6 @@ export default function SessionsPage() {
                             </div>
                           </div>
 
-                          {/* 4-state Fast Attendance Segmented Pills */}
                           <div className="inline-flex flex-wrap items-center gap-1">
                             {ATTENDANCE_OPTIONS.map((opt) => {
                               const active = draft.status === opt;
@@ -604,7 +706,7 @@ export default function SessionsPage() {
                                     updateStudentDraft(student.id, { status: opt })
                                   }
                                   className={cn(
-                                    "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition",
+                                    "cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition",
                                     active
                                       ? ACTIVE_STATUS_STYLE[opt]
                                       : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -617,10 +719,9 @@ export default function SessionsPage() {
                           </div>
                         </div>
 
-                        {/* Inline Feedback + Compact Rating */}
                         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
                           <Input
-                            value={draft.feedback ?? ""}
+                            value={draft.feedback}
                             onChange={(e) =>
                               updateStudentDraft(student.id, {
                                 feedback: e.target.value,
@@ -632,7 +733,7 @@ export default function SessionsPage() {
                             className="flex-1 bg-slate-50/50 text-xs"
                           />
 
-                          <div className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+                          <div className="flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5">
                             <span className="me-1 text-[11px] text-slate-400">
                               {t.modules.sessions.sheet.ratingLabel}
                             </span>
@@ -645,7 +746,7 @@ export default function SessionsPage() {
                                   onClick={() =>
                                     updateStudentDraft(student.id, {
                                       rating:
-                                        draft.rating === score ? undefined : score,
+                                        draft.rating === score ? null : score,
                                     })
                                   }
                                   className="cursor-pointer p-0.5"
@@ -671,18 +772,23 @@ export default function SessionsPage() {
               </div>
 
               {/* Sticky Footer Save Bar */}
-              {cohortStudents.length > 0 && (
+              {detail.roster.length > 0 && (
                 <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/80 px-5 py-3.5">
                   <div>
                     {justSaved && (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
                         <Check className="h-4 w-4" />
                         {t.modules.sessions.actions.saved}
                       </span>
                     )}
                   </div>
-                  <Button onClick={handleSaveAttendance}>
-                    {t.modules.sessions.actions.saveAttendance}
+                  <Button
+                    onClick={() => void handleSaveAttendance()}
+                    disabled={savingAttendance}
+                  >
+                    {savingAttendance
+                      ? t.common.saving
+                      : t.modules.sessions.actions.saveAttendance}
                   </Button>
                 </div>
               )}
@@ -699,6 +805,8 @@ export default function SessionsPage() {
         subtitle={t.modules.sessions.form.subtitle}
       >
         <form onSubmit={handleCreateSession} className="space-y-4">
+          {createError && <InlineAlert message={createError} />}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-slate-700">
@@ -709,7 +817,7 @@ export default function SessionsPage() {
                 onChange={(e) => setNewCohortId(e.target.value)}
                 required
               >
-                {visibleCohorts.map((c) => (
+                {cohorts.map((c) => (
                   <option key={c.id} value={c.id}>
                     {locale === "ar" ? c.nameAr : c.name}
                   </option>
@@ -784,10 +892,13 @@ export default function SessionsPage() {
               type="button"
               variant="secondary"
               onClick={() => setModalOpen(false)}
+              disabled={creating}
             >
               {t.common.cancel}
             </Button>
-            <Button type="submit">{t.common.create}</Button>
+            <Button type="submit" disabled={creating}>
+              {creating ? t.common.saving : t.common.create}
+            </Button>
           </div>
         </form>
       </Modal>

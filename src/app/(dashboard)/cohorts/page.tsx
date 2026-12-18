@@ -1,66 +1,105 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { Plus, Search, Calendar, Users, Pencil, Trash2 } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Plus, Search, Calendar, Users, Pencil, Trash2, Layers } from "lucide-react";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
+import { InlineAlert, TableSkeleton } from "@/components/ui/feedback";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
-import { useStore } from "@/context/store-context";
-import { computeEnrollmentTotals } from "@/data/mock-data";
+import { useToast } from "@/context/toast-context";
+import { formatApiError } from "@/lib/api-client";
+import {
+  cohortsService,
+  mentorsService,
+  tracksService,
+} from "@/services/training-service";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
-import type { Cohort } from "@/types";
+import type { Cohort, Track } from "@/types";
+import type { CohortWithStats, MentorWithStats } from "@/types/training";
 
 export default function CohortsPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
-  const {
-    tracks,
-    cohorts,
-    mentors,
-    enrollments,
-    addCohort,
-    updateCohort,
-    deleteCohort,
-  } = useStore();
+  const toast = useToast();
 
+  const isAdmin = user?.role === "admin";
+
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [mentors, setMentors] = useState<MentorWithStats[]>([]);
+  const [cohorts, setCohorts] = useState<CohortWithStats[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
+  // Filters
   const [search, setSearch] = useState("");
   const [selectedTrack, setSelectedTrack] = useState<string>("all");
+
+  // Cohort modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCohortId, setEditingCohortId] = useState<string | null>(null);
-
-  // Create form state
-  const [trackId, setTrackId] = useState(tracks[0]?.id ?? "");
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [trackId, setTrackId] = useState("");
   const [name, setName] = useState("");
   const [nameAr, setNameAr] = useState("");
-  const [mentorId, setMentorId] = useState(mentors[0]?.id ?? "");
+  const [mentorId, setMentorId] = useState("");
   const [basePrice, setBasePrice] = useState("6500");
   const [startDate, setStartDate] = useState("2027-01-15");
   const [endDate, setEndDate] = useState("2027-04-15");
   const [status, setStatus] = useState<Cohort["status"]>("upcoming");
 
-  const isAdmin = user?.role === "admin";
+  // Track modal state
+  const [trackModalOpen, setTrackModalOpen] = useState(false);
+  const [trackName, setTrackName] = useState("");
+  const [trackNameAr, setTrackNameAr] = useState("");
+  const [trackCode, setTrackCode] = useState("");
+  const [trackError, setTrackError] = useState("");
+  const [trackSubmitting, setTrackSubmitting] = useState(false);
 
-  const visibleCohorts = useMemo(() => {
-    return cohorts.filter((cohort) => {
-      if (user?.role === "mentor" && cohort.mentorId !== user.id) return false;
-      if (selectedTrack !== "all" && cohort.trackId !== selectedTrack) return false;
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const mentor = mentors.find((m) => m.id === cohort.mentorId);
-        const matches =
-          cohort.name.toLowerCase().includes(q) ||
-          cohort.nameAr.toLowerCase().includes(q) ||
-          mentor?.name.toLowerCase().includes(q) ||
-          mentor?.nameAr.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-      return true;
-    });
-  }, [cohorts, mentors, search, selectedTrack, user]);
+  const loadReferenceData = useCallback(async () => {
+    try {
+      const [tracksData, mentorsData] = await Promise.all([
+        tracksService.list(),
+        isAdmin ? mentorsService.list() : Promise.resolve([]),
+      ]);
+      setTracks(tracksData);
+      setMentors(mentorsData);
+    } catch (err) {
+      setLoadError(formatApiError(err, locale));
+    }
+  }, [isAdmin, locale]);
+
+  const loadCohorts = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const data = await cohortsService.list({
+        trackId: selectedTrack,
+        search,
+      });
+      setCohorts(data);
+    } catch (err) {
+      setLoadError(formatApiError(err, locale));
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedTrack, search, locale]);
+
+  useEffect(() => {
+    void loadReferenceData();
+  }, [loadReferenceData]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadCohorts();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [loadCohorts]);
 
   const openCreateModal = () => {
     setEditingCohortId(null);
+    setFormError("");
     setTrackId(tracks[0]?.id ?? "");
     setName("");
     setNameAr("");
@@ -72,8 +111,9 @@ export default function CohortsPage() {
     setModalOpen(true);
   };
 
-  const openEditModal = (cohort: Cohort) => {
+  const openEditModal = (cohort: CohortWithStats) => {
     setEditingCohortId(cohort.id);
+    setFormError("");
     setTrackId(cohort.trackId);
     setName(cohort.name);
     setNameAr(cohort.nameAr);
@@ -85,33 +125,88 @@ export default function CohortsPage() {
     setModalOpen(true);
   };
 
-  const handleSaveCohort = (e: React.FormEvent) => {
+  const handleSaveCohort = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError("");
     if (!name.trim() || !trackId || !mentorId) return;
-    const payload = {
-      trackId,
-      name: name.trim(),
-      nameAr: nameAr.trim() || name.trim(),
-      mentorId,
-      basePrice: Number(basePrice) || 0,
-      startDate,
-      endDate,
-      status,
-    };
-    if (editingCohortId) {
-      updateCohort(editingCohortId, payload);
-    } else {
-      addCohort(payload);
+    if (endDate < startDate) {
+      setFormError(
+        locale === "ar"
+          ? "تاريخ النهاية لا يمكن أن يكون قبل تاريخ البداية."
+          : "End date cannot be earlier than start date."
+      );
+      return;
     }
-    setEditingCohortId(null);
-    setName("");
-    setNameAr("");
-    setModalOpen(false);
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        trackId,
+        name: name.trim(),
+        nameAr: nameAr.trim() || name.trim(),
+        mentorId,
+        basePrice: Number(basePrice) || 0,
+        startDate,
+        endDate,
+        status,
+      };
+      if (editingCohortId) {
+        await cohortsService.update(editingCohortId, payload);
+        toast.success(
+          locale === "ar" ? "تم تحديث الدفعة بنجاح." : "Cohort updated successfully."
+        );
+      } else {
+        await cohortsService.create(payload);
+        toast.success(
+          locale === "ar" ? "تم إنشاء الدفعة بنجاح." : "Cohort created successfully."
+        );
+      }
+      setModalOpen(false);
+      await loadCohorts();
+    } catch (err) {
+      setFormError(formatApiError(err, locale));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleDeleteCohort = (cohortId: string) => {
-    if (window.confirm(t.common.confirmDelete)) {
-      deleteCohort(cohortId);
+  const handleDeleteCohort = async (cohortId: string) => {
+    if (!window.confirm(t.common.confirmDelete)) return;
+    try {
+      await cohortsService.remove(cohortId);
+      setCohorts((prev) => prev.filter((c) => c.id !== cohortId));
+      toast.success(
+        locale === "ar" ? "تم حذف الدفعة بنجاح." : "Cohort deleted successfully."
+      );
+    } catch (err) {
+      toast.error(formatApiError(err, locale));
+    }
+  };
+
+  const handleCreateTrack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTrackError("");
+    if (!trackName.trim() || !trackCode.trim()) return;
+
+    setTrackSubmitting(true);
+    try {
+      const created = await tracksService.create({
+        name: trackName.trim(),
+        nameAr: trackNameAr.trim() || trackName.trim(),
+        code: trackCode.trim().toUpperCase(),
+      });
+      setTracks((prev) => [...prev, created]);
+      setTrackName("");
+      setTrackNameAr("");
+      setTrackCode("");
+      setTrackModalOpen(false);
+      toast.success(
+        locale === "ar" ? "تم إنشاء التراك بنجاح." : "Track created successfully."
+      );
+    } catch (err) {
+      setTrackError(formatApiError(err, locale));
+    } finally {
+      setTrackSubmitting(false);
     }
   };
 
@@ -120,7 +215,7 @@ export default function CohortsPage() {
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">
             {t.modules.cohorts.title}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
@@ -129,10 +224,22 @@ export default function CohortsPage() {
         </div>
 
         {isAdmin && (
-          <Button onClick={openCreateModal}>
-            <Plus className="h-4 w-4" />
-            <span>{t.modules.cohorts.newCohort}</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setTrackError("");
+                setTrackModalOpen(true);
+              }}
+            >
+              <Layers className="h-4 w-4" />
+              <span>{t.modules.cohorts.newTrack}</span>
+            </Button>
+            <Button onClick={openCreateModal}>
+              <Plus className="h-4 w-4" />
+              <span>{t.modules.cohorts.newCohort}</span>
+            </Button>
+          </div>
         )}
       </div>
 
@@ -142,10 +249,10 @@ export default function CohortsPage() {
           <button
             onClick={() => setSelectedTrack("all")}
             className={cn(
-              "cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition",
+              "cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold transition",
               selectedTrack === "all"
                 ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                : "border border-[#e4dff0] bg-white text-slate-600 hover:bg-brand-50/40"
             )}
           >
             {t.common.allTracks}
@@ -155,10 +262,10 @@ export default function CohortsPage() {
               key={track.id}
               onClick={() => setSelectedTrack(track.id)}
               className={cn(
-                "cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition",
+                "cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold transition",
                 selectedTrack === track.id
                   ? "bg-slate-900 text-white"
-                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  : "border border-[#e4dff0] bg-white text-slate-600 hover:bg-brand-50/40"
               )}
             >
               {locale === "ar" ? track.nameAr : track.name}
@@ -177,166 +284,164 @@ export default function CohortsPage() {
         </div>
       </div>
 
+      {loadError && (
+        <InlineAlert
+          message={loadError}
+          onRetry={() => void loadCohorts()}
+          retryLabel={t.common.retry}
+        />
+      )}
+
       {/* Table */}
       <Card className="overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-start text-sm">
-            <thead>
-              <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-medium text-slate-500">
-                <th className="px-5 py-3 text-start">{t.modules.cohorts.table.cohort}</th>
-                <th className="px-4 py-3 text-start">{t.modules.cohorts.table.mentor}</th>
-                <th className="px-4 py-3 text-start">{t.modules.cohorts.table.students}</th>
-                <th className="px-4 py-3 text-start">{t.modules.cohorts.table.fee}</th>
-                <th className="px-4 py-3 text-start">{t.modules.cohorts.table.collection}</th>
-                <th className="px-4 py-3 text-start">{t.modules.cohorts.table.schedule}</th>
-                <th className="px-4 py-3 text-start">{t.modules.cohorts.table.status}</th>
-                {isAdmin && (
-                  <th className="px-5 py-3 text-end">{t.common.actions}</th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {visibleCohorts.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={isAdmin ? 8 : 7}
-                    className="px-5 py-12 text-center text-sm text-slate-500"
-                  >
-                    {t.common.noResults}
-                  </td>
+        {loading ? (
+          <TableSkeleton rows={4} cols={isAdmin ? 7 : 6} />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-start text-sm">
+              <thead>
+                <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-500">
+                  <th className="px-5 py-3 text-start">{t.modules.cohorts.table.cohort}</th>
+                  <th className="px-4 py-3 text-start">{t.modules.cohorts.table.mentor}</th>
+                  <th className="px-4 py-3 text-start">{t.modules.cohorts.table.students}</th>
+                  <th className="px-4 py-3 text-start">{t.modules.cohorts.table.fee}</th>
+                  <th className="px-4 py-3 text-start">{t.modules.cohorts.table.collection}</th>
+                  <th className="px-4 py-3 text-start">{t.modules.cohorts.table.schedule}</th>
+                  <th className="px-4 py-3 text-start">{t.modules.cohorts.table.status}</th>
+                  {isAdmin && (
+                    <th className="px-5 py-3 text-end">{t.common.actions}</th>
+                  )}
                 </tr>
-              ) : (
-                visibleCohorts.map((cohort) => {
-                  const track = tracks.find((tr) => tr.id === cohort.trackId);
-                  const mentor = mentors.find((m) => m.id === cohort.mentorId);
-                  const cohortEnrollments = enrollments.filter(
-                    (e) => e.cohortId === cohort.id
-                  );
-                  const totals = cohortEnrollments.reduce(
-                    (acc, enr) => {
-                      const calc = computeEnrollmentTotals(enr);
-                      return {
-                        net: acc.net + calc.netPrice,
-                        paid: acc.paid + calc.totalPaid,
-                      };
-                    },
-                    { net: 0, paid: 0 }
-                  );
-                  const pct =
-                    totals.net > 0
-                      ? Math.min(100, Math.round((totals.paid / totals.net) * 100))
-                      : 0;
-
-                  const statusVariant =
-                    cohort.status === "active"
-                      ? "success"
-                      : cohort.status === "upcoming"
-                        ? "brand"
-                        : "neutral";
-
-                  return (
-                    <tr
-                      key={cohort.id}
-                      className="transition-colors hover:bg-slate-50/70"
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {cohorts.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={isAdmin ? 8 : 7}
+                      className="px-5 py-12 text-center text-sm text-slate-500"
                     >
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-3">
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                            {track?.code ?? "TR"}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-medium text-slate-900">
-                              {locale === "ar" ? cohort.nameAr : cohort.name}
-                            </p>
-                            <p className="text-xs text-slate-500">
-                              {locale === "ar" ? track?.nameAr : track?.name}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
+                      {t.common.noResults}
+                    </td>
+                  </tr>
+                ) : (
+                  cohorts.map((cohort) => {
+                    const statusVariant =
+                      cohort.status === "active"
+                        ? "success"
+                        : cohort.status === "upcoming"
+                          ? "brand"
+                          : "neutral";
 
-                      <td className="px-4 py-4">
-                        <div className="flex items-center gap-2.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-700">
-                            {mentor?.avatarInitials ?? "MN"}
-                          </span>
-                          <span className="text-slate-700">
-                            {locale === "ar" ? mentor?.nameAr : mentor?.name}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-4 tabular-nums">
-                        <span className="inline-flex items-center gap-1.5 text-slate-700">
-                          <Users className="h-3.5 w-3.5 text-slate-400" />
-                          {cohortEnrollments.length}
-                        </span>
-                      </td>
-
-                      <td className="px-4 py-4 font-medium text-slate-900 tabular-nums">
-                        {formatCurrency(cohort.basePrice, locale)}
-                      </td>
-
-                      <td className="px-4 py-4">
-                        <div className="w-36 space-y-1.5">
-                          <div className="flex items-center justify-between text-xs tabular-nums">
-                            <span className="font-medium text-slate-700">
-                              {formatCurrency(totals.paid, locale)}
+                    return (
+                      <tr
+                        key={cohort.id}
+                        className="transition-colors hover:bg-brand-50/20"
+                      >
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-3">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-brand-200/60 bg-brand-50 text-xs font-bold text-brand-800">
+                              {cohort.track?.code ?? "TR"}
                             </span>
-                            <span className="text-slate-400">{pct}%</span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                            <div
-                              className="h-full rounded-full bg-brand-700 transition-all"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-4">
-                        <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 tabular-nums">
-                          <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                          {formatDate(cohort.startDate, locale)} –{" "}
-                          {formatDate(cohort.endDate, locale)}
-                        </span>
-                      </td>
-
-                      <td className="px-4 py-4">
-                        <Badge variant={statusVariant} dot>
-                          {t.common[cohort.status]}
-                        </Badge>
-                      </td>
-
-                      {isAdmin && (
-                        <td className="px-5 py-4 text-end">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(cohort)}
-                              title={t.common.edit}
-                              className="cursor-pointer rounded-lg p-1.5 text-slate-500 transition hover:bg-brand-50 hover:text-brand-700"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCohort(cohort.id)}
-                              title={t.common.delete}
-                              className="cursor-pointer rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900">
+                                {locale === "ar" ? cohort.nameAr : cohort.name}
+                              </p>
+                              <p className="text-xs text-slate-500">
+                                {locale === "ar"
+                                  ? cohort.track?.nameAr
+                                  : cohort.track?.name}
+                              </p>
+                            </div>
                           </div>
                         </td>
-                      )}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+
+                        <td className="px-4 py-4">
+                          <div className="flex items-center gap-2.5">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-700">
+                              {cohort.mentor?.avatarInitials ?? "MN"}
+                            </span>
+                            <span className="text-slate-700">
+                              {locale === "ar"
+                                ? cohort.mentor?.nameAr
+                                : cohort.mentor?.name}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-4 tabular-nums">
+                          <span className="inline-flex items-center gap-1.5 text-slate-700">
+                            <Users className="h-3.5 w-3.5 text-slate-400" />
+                            {cohort.studentsCount}
+                          </span>
+                        </td>
+
+                        <td className="px-4 py-4 font-semibold text-slate-900 tabular-nums">
+                          {formatCurrency(cohort.basePrice, locale)}
+                        </td>
+
+                        <td className="px-4 py-4">
+                          <div className="w-36 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs tabular-nums">
+                              <span className="font-semibold text-slate-700">
+                                {formatCurrency(cohort.totalCollected, locale)}
+                              </span>
+                              <span className="text-slate-400">
+                                {cohort.collectionPercent}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-brand-700 transition-all"
+                                style={{ width: `${cohort.collectionPercent}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-4">
+                          <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 tabular-nums">
+                            <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                            {formatDate(cohort.startDate, locale)} –{" "}
+                            {formatDate(cohort.endDate, locale)}
+                          </span>
+                        </td>
+
+                        <td className="px-4 py-4">
+                          <Badge variant={statusVariant} dot>
+                            {t.common[cohort.status]}
+                          </Badge>
+                        </td>
+
+                        {isAdmin && (
+                          <td className="px-5 py-4 text-end">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(cohort)}
+                                title={t.common.edit}
+                                className="cursor-pointer rounded-lg p-1.5 text-slate-500 transition hover:bg-brand-50 hover:text-brand-700"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteCohort(cohort.id)}
+                                title={t.common.delete}
+                                className="cursor-pointer rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
 
       {/* Create / Edit Cohort Modal */}
@@ -351,6 +456,8 @@ export default function CohortsPage() {
         subtitle={t.modules.cohorts.form.subtitle}
       >
         <form onSubmit={handleSaveCohort} className="space-y-4">
+          {formError && <InlineAlert message={formError} />}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-slate-700">
@@ -472,11 +579,79 @@ export default function CohortsPage() {
               type="button"
               variant="secondary"
               onClick={() => setModalOpen(false)}
+              disabled={submitting}
             >
               {t.common.cancel}
             </Button>
-            <Button type="submit">
-              {editingCohortId ? t.common.save : t.common.create}
+            <Button type="submit" disabled={submitting}>
+              {submitting
+                ? t.common.saving
+                : editingCohortId
+                  ? t.common.save
+                  : t.common.create}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create Track Modal */}
+      <Modal
+        open={trackModalOpen}
+        onClose={() => setTrackModalOpen(false)}
+        title={t.modules.cohorts.trackForm.title}
+        subtitle={t.modules.cohorts.trackForm.subtitle}
+      >
+        <form onSubmit={handleCreateTrack} className="space-y-4">
+          {trackError && <InlineAlert message={trackError} />}
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-slate-700">
+              {t.modules.cohorts.trackForm.nameEn}
+            </label>
+            <Input
+              value={trackName}
+              onChange={(e) => setTrackName(e.target.value)}
+              placeholder="e.g., Mobile Development"
+              required
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-slate-700">
+              {t.modules.cohorts.trackForm.nameAr}
+            </label>
+            <Input
+              value={trackNameAr}
+              onChange={(e) => setTrackNameAr(e.target.value)}
+              placeholder="مثال: تطوير تطبيقات الموبايل"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-slate-700">
+              {t.modules.cohorts.trackForm.code}
+            </label>
+            <Input
+              value={trackCode}
+              onChange={(e) => setTrackCode(e.target.value.toUpperCase())}
+              placeholder="e.g., MOB"
+              maxLength={10}
+              className="font-mono uppercase"
+              required
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setTrackModalOpen(false)}
+              disabled={trackSubmitting}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" disabled={trackSubmitting}>
+              {trackSubmitting ? t.common.saving : t.common.create}
             </Button>
           </div>
         </form>

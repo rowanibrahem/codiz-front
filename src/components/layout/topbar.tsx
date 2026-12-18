@@ -12,27 +12,25 @@ import {
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
 import type { Role } from "@/types";
-import { cn } from "@/lib/utils";
 
 interface TopbarProps {
   onOpenMobile: () => void;
 }
 
-const ROLE_OPTIONS: Array<{
-  role: Role;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { role: "admin", icon: Shield },
-  { role: "mentor", icon: UserCheck },
-  { role: "student", icon: GraduationCap },
-];
+const ROLE_ICON: Record<Role, React.ComponentType<{ className?: string }>> = {
+  admin: Shield,
+  mentor: UserCheck,
+  student: GraduationCap,
+};
 
 export function Topbar({ onOpenMobile }: TopbarProps) {
   const pathname = usePathname();
-  const { user, switchRole } = useAuth();
+  const { user } = useAuth();
   const { t, toggleLocale } = useI18n();
 
   if (!user) return null;
+
+  const RoleIcon = ROLE_ICON[user.role];
 
   const currentSection = pathname.startsWith("/cohorts")
     ? t.nav.cohorts
@@ -65,26 +63,13 @@ export function Topbar({ onOpenMobile }: TopbarProps) {
       </div>
 
       <div className="flex items-center gap-2.5">
-        {/* Sleek Segmented Role Switcher */}
-        <div className="flex items-center gap-1 rounded-xl border border-[#e4dff0] bg-[#f4f2f9] p-1">
-          {ROLE_OPTIONS.map(({ role, icon: Icon }) => {
-            const active = user.role === role;
-            return (
-              <button
-                key={role}
-                onClick={() => switchRole(role)}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all",
-                  active
-                    ? "bg-gradient-to-r from-brand-800 to-brand-600 text-white shadow-xs"
-                    : "text-slate-600 hover:bg-white/80 hover:text-slate-900"
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{t.roles[role]}</span>
-              </button>
-            );
-          })}
+        {/* Verified Role Badge */}
+        <div
+          title={user.email}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-brand-200/80 bg-brand-50/70 px-3 py-1.5 text-xs font-semibold text-brand-900"
+        >
+          <RoleIcon className="h-3.5 w-3.5 text-brand-700" />
+          <span>{t.roles[user.role]}</span>
         </div>
 
         <button

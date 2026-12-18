@@ -5,11 +5,21 @@ import { ExternalLink, FileText } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/primitives";
 import { useI18n } from "@/context/i18n-context";
+import { resolveAssetUrl } from "@/lib/api-client";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import type { PaymentRecord } from "@/types";
+import type { PaymentMethod } from "@/types";
+
+export interface ReceiptModalPayment {
+  amount: number;
+  date: string;
+  method: PaymentMethod;
+  receiptUrl?: string | null;
+  receiptName?: string | null;
+  note?: string | null;
+}
 
 interface ReceiptModalProps {
-  payment: PaymentRecord | null;
+  payment: ReceiptModalPayment | null;
   onClose: () => void;
 }
 
@@ -18,8 +28,10 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
 
   if (!payment) return null;
 
+  const resolvedUrl = resolveAssetUrl(payment.receiptUrl);
   const isPdf =
-    payment.receiptUrl?.startsWith("data:application/pdf") ||
+    resolvedUrl?.startsWith("data:application/pdf") ||
+    resolvedUrl?.toLowerCase().endsWith(".pdf") ||
     payment.receiptName?.toLowerCase().endsWith(".pdf");
 
   return (
@@ -31,7 +43,7 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
       maxWidthClass="max-w-xl"
     >
       <div className="space-y-4">
-        {payment.receiptUrl ? (
+        {resolvedUrl ? (
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
             {isPdf ? (
               <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
@@ -40,7 +52,7 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
                   {payment.receiptName ?? "receipt.pdf"}
                 </p>
                 <a
-                  href={payment.receiptUrl}
+                  href={resolvedUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-700 hover:underline"
@@ -51,9 +63,9 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
               </div>
             ) : (
               <img
-                src={payment.receiptUrl}
+                src={resolvedUrl}
                 alt={payment.receiptName ?? "Payment receipt"}
-                className="max-h-[420px] w-full object-contain bg-slate-50"
+                className="max-h-[420px] w-full bg-slate-50 object-contain"
               />
             )}
           </div>
@@ -68,9 +80,9 @@ export function ReceiptModal({ payment, onClose }: ReceiptModalProps) {
             {payment.receiptName ?? payment.note ?? ""}
           </span>
           <div className="flex items-center gap-2">
-            {payment.receiptUrl && (
+            {resolvedUrl && (
               <a
-                href={payment.receiptUrl}
+                href={resolvedUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"

@@ -6,9 +6,13 @@ export interface User {
   nameAr: string;
   email: string;
   role: Role;
-  phone?: string;
-  cohortId?: string;
+  phone?: string | null;
+  specialty?: string | null;
+  specialtyAr?: string | null;
+  cohortId?: string | null;
   avatarInitials: string;
+  mustChangePassword?: boolean;
+  createdAt?: string;
 }
 
 export interface MentorProfile {
@@ -161,4 +165,11 @@ export interface MentorPayout {
   paidAmount: number;
   lastPaidDate?: string;
   note?: string;
+}
+
+export interface FinanceExpense {
+  id: string;
+  description: string;
+  amount: number;
+  date: string;
 }

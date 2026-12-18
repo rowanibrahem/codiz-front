@@ -10,6 +10,7 @@ import {
   Wallet,
   CalendarCheck,
   KanbanSquare,
+  KeyRound,
   LogOut,
   X,
 } from "lucide-react";
@@ -32,9 +33,14 @@ const NAV_ICONS: Record<NavKey, React.ComponentType<{ className?: string }>> = {
 interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  onOpenChangePassword: () => void;
 }
 
-export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
+export function Sidebar({
+  mobileOpen,
+  onCloseMobile,
+  onOpenChangePassword,
+}: SidebarProps) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const { t, locale } = useI18n();
@@ -137,13 +143,28 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
           </div>
         </div>
 
-        <button
-          onClick={logout}
-          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-purple-100 transition hover:bg-white/15"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          <span>{t.common.logout}</span>
-        </button>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              onOpenChangePassword();
+            }}
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-purple-100 transition hover:bg-white/15"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>{t.changePassword.button}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-purple-100 transition hover:bg-white/15"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>{t.common.logout}</span>
+          </button>
+        </div>
       </div>
     </div>
   );

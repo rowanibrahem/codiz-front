@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -12,8 +12,9 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { Info, Plus, Search } from "lucide-react";
-import { Button, Input, Select } from "@/components/ui/primitives";
+import { Button, Card, Input, Select } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
+import { InlineAlert, TableSkeleton } from "@/components/ui/feedback";
 import {
   DraggableTaskCard,
   TaskCardContent,
@@ -21,11 +22,20 @@ import {
 import { TaskDetailDrawer } from "@/components/tasks/task-detail-drawer";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
-import { useStore } from "@/context/store-context";
+import { useToast } from "@/context/toast-context";
+import { formatApiError } from "@/lib/api-client";
+import { tasksService } from "@/services/tasks-service";
+import { cohortsService, studentsService } from "@/services/training-service";
 import { cn } from "@/lib/utils";
-import type { StudentProfile, TaskItem, TaskPriority, TaskStatus } from "@/types";
+import type { TaskPriority, TaskStatus } from "@/types";
+import type { ApiTaskItem } from "@/types/tasks";
+import type { CohortWithStats, StudentListItem } from "@/types/training";
 
-const COLUMNS: Array<{ id: TaskStatus; dotClass: string; topBarClass: string }> = [
+const COLUMNS: Array<{
+  id: TaskStatus;
+  dotClass: string;
+  topBarClass: string;
+}> = [
   { id: "backlog", dotClass: "bg-slate-400", topBarClass: "border-t-slate-300" },
   { id: "todo", dotClass: "bg-sky-500", topBarClass: "border-t-sky-400" },
   { id: "in_progress", dotClass: "bg-amber-500", topBarClass: "border-t-amber-400" },
@@ -73,7 +83,6 @@ function KanbanColumn({
         isOver && restrictedForStudent && "border-amber-400 bg-amber-50/50"
       )}
     >
-      {/* Column Header */}
       <div className="flex items-center justify-between border-b border-slate-200/70 px-3.5 py-3">
         <div className="flex items-center gap-2">
           <span className={cn("h-2 w-2 rounded-full", dotClass)} />
@@ -84,7 +93,6 @@ function KanbanColumn({
         </span>
       </div>
 
-      {/* Cards Container */}
       <div className="flex flex-1 flex-col gap-2.5 p-2.5">{children}</div>
     </div>
   );
@@ -93,31 +101,18 @@ function KanbanColumn({
 export default function TasksPage() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
-  const { cohorts, students, enrollments, tasks, addTask, moveTask } = useStore();
+  const toast = useToast();
 
   const isStaff = user?.role === "admin" || user?.role === "mentor";
   const isStudent = user?.role === "student";
 
-  // Cohorts visible to current user
-  const visibleCohorts = useMemo(() => {
-    if (user?.role === "mentor") {
-      return cohorts.filter((c) => c.mentorId === user.id);
-    }
-    if (user?.role === "student") {
-      const myCohortIds = new Set(
-        enrollments
-          .filter((e) => e.studentId === user.id)
-          .map((e) => e.cohortId)
-      );
-      return cohorts.filter((c) => myCohortIds.has(c.id));
-    }
-    return cohorts;
-  }, [cohorts, enrollments, user]);
-
-  const visibleCohortIds = useMemo(
-    () => new Set(visibleCohorts.map((c) => c.id)),
-    [visibleCohorts]
-  );
+  const [cohorts, setCohorts] = useState<CohortWithStats[]>([]);
+  const [studentEnrollments, setStudentEnrollments] = useState<
+    StudentListItem[]
+  >([]);
+  const [tasks, setTasks] = useState<ApiTaskItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const [search, setSearch] = useState("");
   const [cohortFilter, setCohortFilter] = useState<string>("all");
@@ -128,7 +123,9 @@ export default function TasksPage() {
 
   // Create Task modal state
   const [modalOpen, setModalOpen] = useState(false);
-  const [newCohortId, setNewCohortId] = useState(visibleCohorts[0]?.id ?? "");
+  const [formError, setFormError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [newCohortId, setNewCohortId] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [newStatus, setNewStatus] = useState<TaskStatus>("todo");
@@ -143,29 +140,42 @@ export default function TasksPage() {
     })
   );
 
-  const filteredTasks = useMemo(() => {
-    return tasks.filter((task) => {
-      if (!visibleCohortIds.has(task.cohortId)) return false;
-      if (cohortFilter !== "all" && task.cohortId !== cohortFilter) return false;
-      if (myTasksOnly && user && !task.assigneeIds.includes(user.id)) return false;
+  useEffect(() => {
+    cohortsService
+      .list()
+      .then(setCohorts)
+      .catch(() => {});
+    if (isStaff) {
+      studentsService
+        .list()
+        .then(setStudentEnrollments)
+        .catch(() => {});
+    }
+  }, [isStaff]);
 
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        const matches =
-          task.title.toLowerCase().includes(q) ||
-          task.code.toLowerCase().includes(q) ||
-          task.labels.some((l) => l.toLowerCase().includes(q));
-        if (!matches) return false;
-      }
-      return true;
-    });
-  }, [tasks, visibleCohortIds, cohortFilter, myTasksOnly, search, user]);
+  const loadTasks = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const data = await tasksService.list({
+        cohortId: cohortFilter,
+        search,
+        myTasksOnly,
+      });
+      setTasks(data);
+    } catch (err) {
+      setLoadError(formatApiError(err, locale));
+    } finally {
+      setLoading(false);
+    }
+  }, [cohortFilter, search, myTasksOnly, locale]);
 
-  const getAssignees = (assigneeIds: string[]): StudentProfile[] => {
-    return assigneeIds
-      .map((id) => students.find((s) => s.id === id))
-      .filter((s): s is StudentProfile => Boolean(s));
-  };
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadTasks();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [loadTasks]);
 
   const showHint = (message: string) => {
     setRuleHint(message);
@@ -176,7 +186,7 @@ export default function TasksPage() {
     setDraggingTaskId(String(event.active.id));
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
+  const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
     setDraggingTaskId(null);
 
@@ -197,22 +207,34 @@ export default function TasksPage() {
       }
     }
 
-    moveTask(taskId, targetStatus);
+    // Optimistic update + rollback on error
+    const previousTasks = tasks;
+    setTasks((prev) =>
+      prev.map((tk) =>
+        tk.id === taskId ? { ...tk, status: targetStatus } : tk
+      )
+    );
+
+    try {
+      const updated = await tasksService.move(taskId, targetStatus);
+      setTasks((prev) =>
+        prev.map((tk) => (tk.id === taskId ? updated : tk))
+      );
+    } catch (err) {
+      setTasks(previousTasks);
+      toast.error(formatApiError(err, locale));
+    }
   };
 
-  const activeTask = tasks.find((tk) => tk.id === selectedTaskId) ?? null;
   const draggingTask = tasks.find((tk) => tk.id === draggingTaskId) ?? null;
 
   const modalCohortStudents = useMemo(() => {
-    const targetCohort = newCohortId || visibleCohorts[0]?.id;
+    const targetCohort = newCohortId || cohorts[0]?.id;
     if (!targetCohort) return [];
-    const ids = new Set(
-      enrollments
-        .filter((e) => e.cohortId === targetCohort)
-        .map((e) => e.studentId)
-    );
-    return students.filter((s) => ids.has(s.id));
-  }, [newCohortId, visibleCohorts, enrollments, students]);
+    return studentEnrollments
+      .filter((e) => e.cohort.id === targetCohort && e.status !== "dropped")
+      .map((e) => e.student);
+  }, [newCohortId, cohorts, studentEnrollments]);
 
   const toggleLabel = (label: string) => {
     setNewLabels((prev) =>
@@ -228,28 +250,39 @@ export default function TasksPage() {
     );
   };
 
-  const handleCreateTask = (e: React.FormEvent) => {
+  const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetCohort = newCohortId || visibleCohorts[0]?.id;
+    setFormError("");
+    const targetCohort = newCohortId || cohorts[0]?.id;
     if (!targetCohort || !newTitle.trim() || !user) return;
 
-    addTask({
-      cohortId: targetCohort,
-      title: newTitle,
-      description: newDescription,
-      status: newStatus,
-      priority: newPriority,
-      labels: newLabels,
-      assigneeIds: newAssigneeIds,
-      createdBy: user.id,
-      dueDate: newDueDate,
-    });
+    setCreating(true);
+    try {
+      await tasksService.create({
+        cohortId: targetCohort,
+        title: newTitle.trim(),
+        description: newDescription.trim(),
+        status: newStatus,
+        priority: newPriority,
+        labels: newLabels,
+        assigneeIds: newAssigneeIds,
+        dueDate: newDueDate,
+      });
 
-    setNewTitle("");
-    setNewDescription("");
-    setNewAssigneeIds([]);
-    setNewLabels(["Feature"]);
-    setModalOpen(false);
+      setNewTitle("");
+      setNewDescription("");
+      setNewAssigneeIds([]);
+      setNewLabels(["Feature"]);
+      setModalOpen(false);
+      toast.success(
+        locale === "ar" ? "تم إنشاء التاسك بنجاح." : "Task created successfully."
+      );
+      await loadTasks();
+    } catch (err) {
+      setFormError(formatApiError(err, locale));
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -257,7 +290,7 @@ export default function TasksPage() {
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">
             {t.modules.tasks.title}
           </h1>
           <p className="mt-1 text-sm text-slate-500">
@@ -268,7 +301,8 @@ export default function TasksPage() {
         {isStaff && (
           <Button
             onClick={() => {
-              setNewCohortId(visibleCohorts[0]?.id ?? "");
+              setFormError("");
+              setNewCohortId(cohorts[0]?.id ?? "");
               setNewAssigneeIds([]);
               setModalOpen(true);
             }}
@@ -292,14 +326,14 @@ export default function TasksPage() {
             />
           </div>
 
-          {visibleCohorts.length > 1 && (
+          {cohorts.length > 1 && (
             <Select
               value={cohortFilter}
               onChange={(e) => setCohortFilter(e.target.value)}
               className="w-full sm:w-48"
             >
               <option value="all">{t.common.allCohorts}</option>
-              {visibleCohorts.map((c) => (
+              {cohorts.map((c) => (
                 <option key={c.id} value={c.id}>
                   {locale === "ar" ? c.nameAr : c.name}
                 </option>
@@ -309,12 +343,12 @@ export default function TasksPage() {
         </div>
 
         {isStudent && (
-          <div className="inline-flex w-fit items-center rounded-lg border border-slate-200 bg-white p-1">
+          <div className="inline-flex w-fit items-center rounded-xl border border-[#e4dff0] bg-white p-1">
             <button
               type="button"
               onClick={() => setMyTasksOnly(false)}
               className={cn(
-                "cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition",
+                "cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold transition",
                 !myTasksOnly
                   ? "bg-slate-900 text-white"
                   : "text-slate-600 hover:text-slate-900"
@@ -326,7 +360,7 @@ export default function TasksPage() {
               type="button"
               onClick={() => setMyTasksOnly(true)}
               className={cn(
-                "cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition",
+                "cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold transition",
                 myTasksOnly
                   ? "bg-slate-900 text-white"
                   : "text-slate-600 hover:text-slate-900"
@@ -346,61 +380,73 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* Kanban Board */}
-      <DndContext
-        sensors={sensors}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-      >
-        <div className="flex gap-3.5 overflow-x-auto pb-4 lg:grid lg:grid-cols-5 lg:overflow-x-visible">
-          {COLUMNS.map((col) => {
-            const colTasks = filteredTasks.filter((tk) => tk.status === col.id);
-            return (
-              <KanbanColumn
-                key={col.id}
-                id={col.id}
-                title={t.modules.tasks.columns[col.id]}
-                dotClass={col.dotClass}
-                topBarClass={col.topBarClass}
-                count={colTasks.length}
-                restrictedForStudent={isStudent && col.id === "done"}
-              >
-                {colTasks.map((task) => {
-                  const canDrag =
-                    isStaff ||
-                    (Boolean(user) && task.assigneeIds.includes(user!.id));
-                  return (
-                    <DraggableTaskCard
-                      key={task.id}
-                      task={task}
-                      assignees={getAssignees(task.assigneeIds)}
-                      canDrag={canDrag}
-                      onClick={() => setSelectedTaskId(task.id)}
-                    />
-                  );
-                })}
-              </KanbanColumn>
-            );
-          })}
-        </div>
+      {loadError && (
+        <InlineAlert
+          message={loadError}
+          onRetry={() => void loadTasks()}
+          retryLabel={t.common.retry}
+        />
+      )}
 
-        <DragOverlay>
-          {draggingTask ? (
-            <div className="w-64">
-              <TaskCardContent
-                task={draggingTask}
-                assignees={getAssignees(draggingTask.assigneeIds)}
-                isDragging
-              />
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+      {/* Kanban Board */}
+      {loading ? (
+        <Card className="overflow-hidden">
+          <TableSkeleton rows={5} cols={5} />
+        </Card>
+      ) : (
+        <DndContext
+          sensors={sensors}
+          onDragStart={handleDragStart}
+          onDragEnd={(e) => void handleDragEnd(e)}
+        >
+          <div className="flex gap-3.5 overflow-x-auto pb-4 lg:grid lg:grid-cols-5 lg:overflow-x-visible">
+            {COLUMNS.map((col) => {
+              const colTasks = tasks.filter((tk) => tk.status === col.id);
+              return (
+                <KanbanColumn
+                  key={col.id}
+                  id={col.id}
+                  title={t.modules.tasks.columns[col.id]}
+                  dotClass={col.dotClass}
+                  topBarClass={col.topBarClass}
+                  count={colTasks.length}
+                  restrictedForStudent={isStudent && col.id === "done"}
+                >
+                  {colTasks.map((task) => {
+                    const canDrag =
+                      isStaff ||
+                      (Boolean(user) && task.assigneeIds.includes(user!.id));
+                    return (
+                      <DraggableTaskCard
+                        key={task.id}
+                        task={task}
+                        canDrag={canDrag}
+                        onClick={() => setSelectedTaskId(task.id)}
+                      />
+                    );
+                  })}
+                </KanbanColumn>
+              );
+            })}
+          </div>
+
+          <DragOverlay>
+            {draggingTask ? (
+              <div className="w-64">
+                <TaskCardContent task={draggingTask} isDragging />
+              </div>
+            ) : null}
+          </DragOverlay>
+        </DndContext>
+      )}
 
       {/* Task Detail Drawer */}
       <TaskDetailDrawer
-        task={activeTask}
+        taskId={selectedTaskId}
+        cohorts={cohorts}
+        studentEnrollments={studentEnrollments}
         onClose={() => setSelectedTaskId(null)}
+        onChanged={() => void loadTasks()}
       />
 
       {/* Create Task Modal */}
@@ -412,6 +458,8 @@ export default function TasksPage() {
         maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleCreateTask} className="space-y-4">
+          {formError && <InlineAlert message={formError} />}
+
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-700">
@@ -425,7 +473,7 @@ export default function TasksPage() {
                 }}
                 required
               >
-                {visibleCohorts.map((c) => (
+                {cohorts.map((c) => (
                   <option key={c.id} value={c.id}>
                     {locale === "ar" ? c.nameAr : c.name}
                   </option>
@@ -471,7 +519,7 @@ export default function TasksPage() {
               value={newDescription}
               onChange={(e) => setNewDescription(e.target.value)}
               placeholder={t.modules.tasks.form.descriptionPlaceholder}
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-brand-700 focus:ring-2 focus:ring-brand-100"
+              className="w-full rounded-xl border border-[#e4dff0] bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-brand-600 focus:ring-4 focus:ring-brand-100/80"
             />
           </div>
 
@@ -571,10 +619,13 @@ export default function TasksPage() {
               type="button"
               variant="secondary"
               onClick={() => setModalOpen(false)}
+              disabled={creating}
             >
               {t.common.cancel}
             </Button>
-            <Button type="submit">{t.common.create}</Button>
+            <Button type="submit" disabled={creating}>
+              {creating ? t.common.saving : t.common.create}
+            </Button>
           </div>
         </form>
       </Modal>

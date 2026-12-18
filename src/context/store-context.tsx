@@ -15,6 +15,7 @@ import {
 import type {
   Announcement,
   Cohort,
+  FinanceExpense,
   MentorPayout,
   MentorProfile,
   PaymentMethod,
@@ -119,6 +120,12 @@ interface AddMentorPayoutInput {
   note?: string;
 }
 
+interface AddFinanceExpenseInput {
+  description: string;
+  amount: number;
+  date: string;
+}
+
 interface StoreContextValue {
   tracks: Track[];
   mentors: MentorProfile[];
@@ -129,6 +136,7 @@ interface StoreContextValue {
   tasks: TaskItem[];
   announcements: Announcement[];
   mentorPayouts: MentorPayout[];
+  financeExpenses: FinanceExpense[];
 
   addCohort: (input: AddCohortInput) => void;
   updateCohort: (cohortId: string, patch: Partial<Cohort>) => void;
@@ -188,6 +196,9 @@ interface StoreContextValue {
   recordMentorPayoutPayment: (payoutId: string, amount: number, note?: string) => void;
   deleteMentorPayout: (payoutId: string) => void;
 
+  addFinanceExpense: (input: AddFinanceExpenseInput) => void;
+  deleteFinanceExpense: (expenseId: string) => void;
+
   resetDemoData: () => void;
 }
 
@@ -215,6 +226,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     useState<Announcement[]>(MOCK_ANNOUNCEMENTS);
   const [mentorPayouts, setMentorPayouts] =
     useState<MentorPayout[]>(MOCK_MENTOR_PAYOUTS);
+  const [financeExpenses, setFinanceExpenses] = useState<FinanceExpense[]>([]);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -239,6 +251,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setAnnouncements(parsed.announcements);
         if (Array.isArray(parsed.mentorPayouts))
           setMentorPayouts(parsed.mentorPayouts);
+        if (Array.isArray(parsed.financeExpenses))
+          setFinanceExpenses(parsed.financeExpenses);
       }
     } catch {
       // Ignore invalid cached JSON
@@ -260,6 +274,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           tasks,
           announcements,
           mentorPayouts,
+          financeExpenses,
         })
       );
     } catch {
@@ -274,6 +289,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     tasks,
     announcements,
     mentorPayouts,
+    financeExpenses,
     hydrated,
   ]);
 
@@ -676,6 +692,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setMentorPayouts((prev) => prev.filter((mp) => mp.id !== payoutId));
   };
 
+  const addFinanceExpense = (input: AddFinanceExpenseInput) => {
+    const description = input.description.trim();
+    if (!description || input.amount <= 0 || !input.date) return;
+    const expense: FinanceExpense = {
+      id: `exp-${Date.now()}`,
+      description,
+      amount: input.amount,
+      date: input.date,
+    };
+    setFinanceExpenses((prev) => [expense, ...prev]);
+  };
+
+  const deleteFinanceExpense = (expenseId: string) => {
+    setFinanceExpenses((prev) => prev.filter((expense) => expense.id !== expenseId));
+  };
+
   const resetDemoData = () => {
     setMentors(MOCK_MENTORS);
     setCohorts(MOCK_COHORTS);
@@ -685,6 +717,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setTasks(MOCK_TASKS);
     setAnnouncements(MOCK_ANNOUNCEMENTS);
     setMentorPayouts(MOCK_MENTOR_PAYOUTS);
+    setFinanceExpenses([]);
     window.localStorage.removeItem(STORAGE_KEY);
   };
 
@@ -700,6 +733,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         tasks,
         announcements,
         mentorPayouts,
+        financeExpenses,
         addCohort,
         updateCohort,
         deleteCohort,
@@ -729,6 +763,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         addMentorPayout,
         recordMentorPayoutPayment,
         deleteMentorPayout,
+        addFinanceExpense,
+        deleteFinanceExpense,
         resetDemoData,
       }}
     >

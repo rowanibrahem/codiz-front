@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Calendar,
   CalendarCheck,
@@ -14,11 +14,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { Badge, Card } from "@/components/ui/primitives";
-import { useAuth } from "@/context/auth-context";
+import { InlineAlert, TableSkeleton } from "@/components/ui/feedback";
 import { useI18n } from "@/context/i18n-context";
-import { useStore } from "@/context/store-context";
+import { formatApiError } from "@/lib/api-client";
+import { sessionsService } from "@/services/sessions-service";
 import { formatDate } from "@/lib/utils";
 import type { AttendanceStatus } from "@/types";
+import type { StudentMySessionsResponse } from "@/types/sessions";
 
 const STATUS_BADGE: Record<
   AttendanceStatus,
@@ -31,67 +33,70 @@ const STATUS_BADGE: Record<
 };
 
 export function StudentSessionsView() {
-  const { user } = useAuth();
   const { t, locale } = useI18n();
-  const { enrollments, sessions, cohorts, mentors } = useStore();
+  const [data, setData] = useState<StudentMySessionsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const enrollment =
-    enrollments.find((e) => e.studentId === user?.id) ?? enrollments[0];
-
-  const cohort = cohorts.find((c) => c.id === enrollment?.cohortId);
-  const mentor = mentors.find((m) => m.id === enrollment?.mentorId);
-
-  const mySessions = useMemo(() => {
-    if (!enrollment) return [];
-    return sessions
-      .filter((s) => s.cohortId === enrollment.cohortId)
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [sessions, enrollment]);
-
-  const stats = useMemo(() => {
-    let present = 0;
-    let late = 0;
-    let absent = 0;
-    let logged = 0;
-
-    for (const s of mySessions) {
-      const rec = s.attendance.find((a) => a.studentId === enrollment?.studentId);
-      if (!rec) continue;
-      logged += 1;
-      if (rec.status === "present") present += 1;
-      else if (rec.status === "late") late += 1;
-      else if (rec.status === "absent") absent += 1;
+  const loadMySessions = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await sessionsService.getMySessions();
+      setData(res);
+    } catch (err) {
+      setError(formatApiError(err, locale));
+    } finally {
+      setLoading(false);
     }
+  }, [locale]);
 
-    const attended = present + late;
-    const rate = logged > 0 ? Math.round((attended / logged) * 100) : 100;
-    return { present, late, absent, logged, rate };
-  }, [mySessions, enrollment?.studentId]);
+  useEffect(() => {
+    void loadMySessions();
+  }, [loadMySessions]);
 
-  if (!enrollment) return null;
+  if (loading) {
+    return (
+      <Card className="overflow-hidden">
+        <TableSkeleton rows={5} cols={3} />
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <InlineAlert
+        message={error}
+        onRetry={() => void loadMySessions()}
+        retryLabel={t.common.retry}
+      />
+    );
+  }
+
+  if (!data) return null;
 
   const statCards = [
     {
       label: t.modules.sessions.kpi.myAttendanceRate,
-      value: `${stats.rate}%`,
+      value: `${data.summary.rate}%`,
       icon: CalendarCheck,
       iconClass: "bg-brand-50 text-brand-700",
     },
     {
       label: t.modules.sessions.kpi.presentCount,
-      value: String(stats.present),
+      value: String(data.summary.present),
       icon: CheckCircle2,
       iconClass: "bg-emerald-50 text-emerald-600",
     },
     {
       label: t.modules.sessions.kpi.lateCount,
-      value: String(stats.late),
+      value: String(data.summary.late),
       icon: Clock,
       iconClass: "bg-amber-50 text-amber-600",
     },
     {
       label: t.modules.sessions.kpi.absentCount,
-      value: String(stats.absent),
+      value: String(data.summary.absent),
       icon: XCircle,
       iconClass: "bg-rose-50 text-rose-600",
     },
@@ -110,15 +115,19 @@ export function StudentSessionsView() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-          <span className="rounded-xl border border-[#e4dff0] bg-white px-3.5 py-1.5 font-medium text-brand-900 shadow-2xs">
-            {locale === "ar" ? cohort?.nameAr : cohort?.name}
-          </span>
-          <span className="rounded-xl border border-[#e4dff0] bg-white px-3.5 py-1.5 shadow-2xs">
-            {t.roles.mentor}:{" "}
-            <strong className="font-semibold text-slate-900">
-              {locale === "ar" ? mentor?.nameAr : mentor?.name}
-            </strong>
-          </span>
+          {data.cohort && (
+            <span className="rounded-xl border border-[#e4dff0] bg-white px-3.5 py-1.5 font-medium text-brand-900 shadow-2xs">
+              {locale === "ar" ? data.cohort.nameAr : data.cohort.name}
+            </span>
+          )}
+          {data.mentor && (
+            <span className="rounded-xl border border-[#e4dff0] bg-white px-3.5 py-1.5 shadow-2xs">
+              {t.roles.mentor}:{" "}
+              <strong className="font-semibold text-slate-900">
+                {locale === "ar" ? data.mentor.nameAr : data.mentor.name}
+              </strong>
+            </span>
+          )}
         </div>
       </div>
 
@@ -150,15 +159,13 @@ export function StudentSessionsView() {
 
       {/* Sessions Feed */}
       <div className="space-y-4">
-        {mySessions.length === 0 ? (
+        {data.sessions.length === 0 ? (
           <Card className="py-12 text-center text-sm text-slate-500">
             {t.common.noResults}
           </Card>
         ) : (
-          mySessions.map((session) => {
-            const record = session.attendance.find(
-              (a) => a.studentId === enrollment.studentId
-            );
+          data.sessions.map((session) => {
+            const record = session.myAttendance;
 
             return (
               <Card key={session.id} interactive className="p-5">

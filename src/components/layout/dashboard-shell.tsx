@@ -4,12 +4,14 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
+import { ChangePasswordModal } from "@/components/auth/change-password-modal";
 import { useAuth } from "@/context/auth-context";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const { user, isLoading } = useAuth();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   useEffect(() => {
     if (!isLoading && !user) {
@@ -25,11 +27,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const mustChange = Boolean(user.mustChangePassword);
+
   return (
     <div className="flex min-h-screen">
       <Sidebar
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
+        onOpenChangePassword={() => setChangePasswordOpen(true)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onOpenMobile={() => setMobileOpen(true)} />
@@ -37,6 +42,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      <ChangePasswordModal
+        open={mustChange || changePasswordOpen}
+        required={mustChange}
+        onClose={() => setChangePasswordOpen(false)}
+      />
     </div>
   );
 }
