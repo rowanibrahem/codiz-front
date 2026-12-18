@@ -238,7 +238,7 @@ export default function StudentsPage() {
 
       await studentsService.create({
         name: name.trim(),
-        nameAr: nameAr.trim() || name.trim(),
+        nameAr: name.trim(),
         email: cleanEmail,
         phone: phone.trim(),
         initialPassword: createdPassword,
@@ -258,7 +258,7 @@ export default function StudentsPage() {
       });
 
       setRecentCreds({
-        name: locale === "ar" ? nameAr.trim() || name.trim() : name.trim(),
+        name: name.trim(),
         email: cleanEmail,
         password: createdPassword,
       });
@@ -288,11 +288,11 @@ export default function StudentsPage() {
       if (editingMentorId) {
         await mentorsService.update(editingMentorId, {
           name: mentorName.trim(),
-          nameAr: mentorNameAr.trim() || mentorName.trim(),
+          nameAr: mentorName.trim(),
           email: cleanEmail,
           phone: mentorPhone.trim(),
           specialty: mentorSpecialty.trim(),
-          specialtyAr: mentorSpecialtyAr.trim() || mentorSpecialty.trim(),
+          specialtyAr: mentorSpecialty.trim(),
         });
         toast.success(
           locale === "ar"
@@ -303,18 +303,15 @@ export default function StudentsPage() {
         const createdPassword = mentorPassword.trim();
         await mentorsService.create({
           name: mentorName.trim(),
-          nameAr: mentorNameAr.trim() || mentorName.trim(),
+          nameAr: mentorName.trim(),
           email: cleanEmail,
           phone: mentorPhone.trim(),
           specialty: mentorSpecialty.trim(),
-          specialtyAr: mentorSpecialtyAr.trim() || mentorSpecialty.trim(),
+          specialtyAr: mentorSpecialty.trim(),
           initialPassword: createdPassword,
         });
         setRecentCreds({
-          name:
-            locale === "ar"
-              ? mentorNameAr.trim() || mentorName.trim()
-              : mentorName.trim(),
+          name: mentorName.trim(),
           email: cleanEmail,
           password: createdPassword,
         });
@@ -889,25 +886,15 @@ export default function StudentsPage() {
               {t.modules.students.form.sectionAccount}
             </h3>
             <div className="grid gap-3.5 sm:grid-cols-2">
-              <div className="space-y-1">
+              <div className="space-y-1 sm:col-span-2">
                 <label className="text-xs font-medium text-slate-700">
                   {t.modules.students.form.fullNameEn}
                 </label>
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g., Salma Tarek"
+                  placeholder={locale === "ar" ? "مثال: سلمى طارق" : "e.g., Salma Tarek"}
                   required
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-700">
-                  {t.modules.students.form.fullNameAr}
-                </label>
-                <Input
-                  value={nameAr}
-                  onChange={(e) => setNameAr(e.target.value)}
-                  placeholder="مثال: سلمى طارق"
                 />
               </div>
               <div className="space-y-1">
@@ -1160,25 +1147,15 @@ export default function StudentsPage() {
           {mentorFormError && <InlineAlert message={mentorFormError} />}
 
           <div className="grid gap-3.5 sm:grid-cols-2">
-            <div className="space-y-1">
+            <div className="space-y-1 sm:col-span-2">
               <label className="text-xs font-medium text-slate-700">
                 {t.modules.students.form.fullNameEn}
               </label>
               <Input
                 value={mentorName}
                 onChange={(e) => setMentorName(e.target.value)}
-                placeholder="e.g., Karim Ashraf"
+                placeholder={locale === "ar" ? "مثال: كريم أشرف" : "e.g., Karim Ashraf"}
                 required
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-700">
-                {t.modules.students.form.fullNameAr}
-              </label>
-              <Input
-                value={mentorNameAr}
-                onChange={(e) => setMentorNameAr(e.target.value)}
-                placeholder="مثال: كريم أشرف"
               />
             </div>
             <div className="space-y-1">
@@ -1204,7 +1181,7 @@ export default function StudentsPage() {
                 required
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 sm:col-span-2">
               <label className="text-xs font-medium text-slate-700">
                 {t.modules.students.mentorForm.specialtyEn}
               </label>
@@ -1213,16 +1190,6 @@ export default function StudentsPage() {
                 onChange={(e) => setMentorSpecialty(e.target.value)}
                 placeholder={t.modules.students.mentorForm.specialtyPlaceholderEn}
                 required
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-700">
-                {t.modules.students.mentorForm.specialtyAr}
-              </label>
-              <Input
-                value={mentorSpecialtyAr}
-                onChange={(e) => setMentorSpecialtyAr(e.target.value)}
-                placeholder={t.modules.students.mentorForm.specialtyPlaceholderAr}
               />
             </div>
           </div>

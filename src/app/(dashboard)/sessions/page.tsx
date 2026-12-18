@@ -285,7 +285,7 @@ export default function SessionsPage() {
       const created = await sessionsService.create({
         cohortId: targetCohort,
         title: newTitle.trim(),
-        titleAr: newTitleAr.trim() || newTitle.trim(),
+        titleAr: newTitle.trim(),
         date: newDate,
         recordingUrl: newRecordingUrl.trim() || null,
         materialsUrl: newMaterialsUrl.trim() || null,
@@ -845,19 +845,12 @@ export default function SessionsPage() {
             <Input
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="e.g., Session 07: Server Actions & Forms"
+              placeholder={
+                locale === "ar"
+                  ? "مثال: سيشن 07: الـ Server Actions والنماذج"
+                  : "e.g., Session 07: Server Actions & Forms"
+              }
               required
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-700">
-              {t.modules.sessions.form.titleAr}
-            </label>
-            <Input
-              value={newTitleAr}
-              onChange={(e) => setNewTitleAr(e.target.value)}
-              placeholder="مثال: سيشن 07: الـ Server Actions والنماذج"
             />
           </div>
 

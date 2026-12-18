@@ -127,7 +127,7 @@ export function StudentProfileDrawer({
     try {
       await studentsService.update(enrollmentId, {
         name: nameInput.trim(),
-        nameAr: nameArInput.trim() || nameInput.trim(),
+        nameAr: nameInput.trim(),
         email: emailInput.trim().toLowerCase(),
         phone: phoneInput.trim(),
       });
@@ -241,12 +241,8 @@ export function StudentProfileDrawer({
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
                     placeholder={t.modules.students.form.fullNameEn}
+                    className="sm:col-span-2"
                     required
-                  />
-                  <Input
-                    value={nameArInput}
-                    onChange={(e) => setNameArInput(e.target.value)}
-                    placeholder={t.modules.students.form.fullNameAr}
                   />
                   <Input
                     type="email"

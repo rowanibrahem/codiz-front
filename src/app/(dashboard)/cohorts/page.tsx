@@ -143,7 +143,7 @@ export default function CohortsPage() {
       const payload = {
         trackId,
         name: name.trim(),
-        nameAr: nameAr.trim() || name.trim(),
+        nameAr: name.trim(),
         mentorId,
         basePrice: Number(basePrice) || 0,
         startDate,
@@ -192,7 +192,7 @@ export default function CohortsPage() {
     try {
       const created = await tracksService.create({
         name: trackName.trim(),
-        nameAr: trackNameAr.trim() || trackName.trim(),
+        nameAr: trackName.trim(),
         code: trackCode.trim().toUpperCase(),
       });
       setTracks((prev) => [...prev, created]);
@@ -494,29 +494,20 @@ export default function CohortsPage() {
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-slate-700">
-                {t.modules.cohorts.form.nameEn}
-              </label>
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Frontend Batch 13"
-                required
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-slate-700">
-                {t.modules.cohorts.form.nameAr}
-              </label>
-              <Input
-                value={nameAr}
-                onChange={(e) => setNameAr(e.target.value)}
-                placeholder="مثال: فرونت إند — دفعة 13"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-slate-700">
+              {t.modules.cohorts.form.nameEn}
+            </label>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={
+                locale === "ar"
+                  ? "مثال: فرونت إند — دفعة 13"
+                  : "e.g., Frontend Batch 13"
+              }
+              required
+            />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -611,19 +602,12 @@ export default function CohortsPage() {
             <Input
               value={trackName}
               onChange={(e) => setTrackName(e.target.value)}
-              placeholder="e.g., Mobile Development"
+              placeholder={
+                locale === "ar"
+                  ? "مثال: تطوير تطبيقات الموبايل"
+                  : "e.g., Mobile Development"
+              }
               required
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-700">
-              {t.modules.cohorts.trackForm.nameAr}
-            </label>
-            <Input
-              value={trackNameAr}
-              onChange={(e) => setTrackNameAr(e.target.value)}
-              placeholder="مثال: تطوير تطبيقات الموبايل"
             />
           </div>
 
