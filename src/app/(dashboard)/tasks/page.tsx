@@ -11,7 +11,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { Info, Plus, Search } from "lucide-react";
+import { Info, Palette, Plus, Search } from "lucide-react";
 import { Button, Card, Input, Select } from "@/components/ui/primitives";
 import { Modal } from "@/components/ui/modal";
 import { InlineAlert, TableSkeleton } from "@/components/ui/feedback";
@@ -20,6 +20,12 @@ import {
   TaskCardContent,
 } from "@/components/tasks/task-card";
 import { TaskDetailDrawer } from "@/components/tasks/task-detail-drawer";
+import {
+  BOARD_THEMES,
+  BOARD_THEME_STORAGE_KEY,
+  getBoardTheme,
+  type BoardThemeId,
+} from "@/components/tasks/board-themes";
 import { useAuth } from "@/context/auth-context";
 import { useI18n } from "@/context/i18n-context";
 import { useToast } from "@/context/toast-context";
@@ -34,13 +40,12 @@ import type { CohortWithStats, StudentListItem } from "@/types/training";
 const COLUMNS: Array<{
   id: TaskStatus;
   dotClass: string;
-  topBarClass: string;
 }> = [
-  { id: "backlog", dotClass: "bg-slate-400", topBarClass: "border-t-slate-300" },
-  { id: "todo", dotClass: "bg-sky-500", topBarClass: "border-t-sky-400" },
-  { id: "in_progress", dotClass: "bg-amber-500", topBarClass: "border-t-amber-400" },
-  { id: "in_review", dotClass: "bg-brand-600", topBarClass: "border-t-brand-500" },
-  { id: "done", dotClass: "bg-emerald-500", topBarClass: "border-t-emerald-500" },
+  { id: "backlog", dotClass: "bg-slate-300" },
+  { id: "todo", dotClass: "bg-sky-400" },
+  { id: "in_progress", dotClass: "bg-amber-400" },
+  { id: "in_review", dotClass: "bg-fuchsia-400" },
+  { id: "done", dotClass: "bg-emerald-400" },
 ];
 
 const LABEL_PRESETS = [
@@ -54,21 +59,25 @@ const LABEL_PRESETS = [
   "Forms",
 ];
 
-function KanbanColumn({
+function PadletColumn({
   id,
   title,
   dotClass,
-  topBarClass,
   count,
+  isDarkBoard,
+  canQuickAdd,
   restrictedForStudent,
+  onQuickAdd,
   children,
 }: {
   id: TaskStatus;
   title: string;
   dotClass: string;
-  topBarClass: string;
   count: number;
+  isDarkBoard: boolean;
+  canQuickAdd: boolean;
   restrictedForStudent?: boolean;
+  onQuickAdd: () => void;
   children: React.ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id });
@@ -77,23 +86,61 @@ function KanbanColumn({
     <div
       ref={setNodeRef}
       className={cn(
-        "flex min-h-[540px] w-72 shrink-0 flex-col rounded-2xl border border-[#e7e3f0] border-t-[3px] bg-[#f1eff7]/80 transition-colors lg:w-auto lg:min-w-0",
-        topBarClass,
-        isOver && !restrictedForStudent && "border-brand-400 bg-brand-50/50",
-        isOver && restrictedForStudent && "border-amber-400 bg-amber-50/50"
+        "flex min-h-[540px] w-72 shrink-0 flex-col gap-3 rounded-2xl p-2 transition-colors lg:w-auto lg:min-w-0",
+        isOver &&
+          !restrictedForStudent &&
+          (isDarkBoard
+            ? "bg-white/10 ring-2 ring-sky-400/50"
+            : "bg-brand-100/40 ring-2 ring-brand-400/50"),
+        isOver &&
+          restrictedForStudent &&
+          "bg-amber-500/15 ring-2 ring-amber-400/60"
       )}
     >
-      <div className="flex items-center justify-between border-b border-slate-200/70 px-3.5 py-3">
-        <div className="flex items-center gap-2">
-          <span className={cn("h-2 w-2 rounded-full", dotClass)} />
-          <h2 className="text-xs font-semibold text-slate-800">{title}</h2>
+      {/* Padlet-style Floating Glass Header Pill */}
+      <div
+        className={cn(
+          "flex items-center justify-between rounded-2xl border px-4 py-3 backdrop-blur-md shadow-md",
+          isDarkBoard
+            ? "border-white/15 bg-[#0e152d]/85 text-white"
+            : "border-[#e7e3f0] bg-white/95 text-slate-900"
+        )}
+      >
+        <div className="flex items-center gap-2.5">
+          <span className={cn("h-2.5 w-2.5 rounded-full", dotClass)} />
+          <h2 className="text-sm font-bold tracking-tight">{title}</h2>
         </div>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200/80 tabular-nums">
+        <span
+          className={cn(
+            "rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums",
+            isDarkBoard
+              ? "bg-white/12 text-white/90"
+              : "bg-slate-100 text-slate-600"
+          )}
+        >
           {count}
         </span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-2.5 p-2.5">{children}</div>
+      {/* Padlet-style Per-Column Quick `+` Bar */}
+      {canQuickAdd && (
+        <button
+          type="button"
+          onClick={onQuickAdd}
+          aria-label={`Add task to ${title}`}
+          className={cn(
+            "flex w-full cursor-pointer items-center justify-center rounded-xl border py-2 transition backdrop-blur-md",
+            isDarkBoard
+              ? "border-white/12 bg-[#0e152d]/55 text-white/75 hover:border-white/30 hover:bg-[#0e152d]/80 hover:text-white"
+              : "border-[#e2dcf0] bg-white/80 text-slate-500 hover:border-brand-300 hover:bg-white hover:text-brand-700"
+          )}
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+      )}
+
+      {/* Cards Stack */}
+      <div className="flex flex-1 flex-col gap-3">{children}</div>
     </div>
   );
 }
@@ -105,6 +152,25 @@ export default function TasksPage() {
 
   const isStaff = user?.role === "admin" || user?.role === "mentor";
   const isStudent = user?.role === "student";
+
+  // Padlet-inspired Board Wallpaper Theme
+  const [themeId, setThemeId] = useState<BoardThemeId>("starry");
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(
+      BOARD_THEME_STORAGE_KEY
+    ) as BoardThemeId | null;
+    if (saved && BOARD_THEMES.some((th) => th.id === saved)) {
+      setThemeId(saved);
+    }
+  }, []);
+
+  const handleSelectTheme = (next: BoardThemeId) => {
+    setThemeId(next);
+    window.localStorage.setItem(BOARD_THEME_STORAGE_KEY, next);
+  };
+
+  const activeTheme = getBoardTheme(themeId);
 
   const [cohorts, setCohorts] = useState<CohortWithStats[]>([]);
   const [studentEnrollments, setStudentEnrollments] = useState<
@@ -177,6 +243,16 @@ export default function TasksPage() {
     return () => clearTimeout(timer);
   }, [loadTasks]);
 
+  const openCreateTask = (initialColumn: TaskStatus = "todo") => {
+    setFormError("");
+    setNewCohortId(
+      cohortFilter !== "all" ? cohortFilter : (cohorts[0]?.id ?? "")
+    );
+    setNewStatus(initialColumn);
+    setNewAssigneeIds([]);
+    setModalOpen(true);
+  };
+
   const showHint = (message: string) => {
     setRuleHint(message);
     setTimeout(() => setRuleHint(null), 3500);
@@ -207,7 +283,6 @@ export default function TasksPage() {
       }
     }
 
-    // Optimistic update + rollback on error
     const previousTasks = tasks;
     setTasks((prev) =>
       prev.map((tk) =>
@@ -286,51 +361,71 @@ export default function TasksPage() {
   };
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div
+      className="relative flex min-h-[calc(100vh-4rem)] w-full flex-col gap-5 p-4 sm:p-6"
+      style={activeTheme.canvasStyle}
+    >
+      {/* Glass Top Toolbar right on the full-bleed canvas */}
+      <div
+        className={cn(
+          "flex flex-col gap-4 rounded-2xl border p-4 backdrop-blur-md lg:flex-row lg:items-center lg:justify-between",
+          activeTheme.isDark
+            ? "border-white/15 bg-[#0b1228]/65 text-white shadow-lg shadow-black/20"
+            : "border-[#e7e3f0] bg-white/85 text-slate-900 shadow-sm"
+        )}
+      >
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">
+          <h1
+            className={cn(
+              "text-lg font-bold tracking-tight sm:text-xl",
+              activeTheme.isDark ? "text-white" : "text-slate-900"
+            )}
+          >
             {t.modules.tasks.title}
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <p
+            className={cn(
+              "mt-0.5 text-xs sm:text-sm",
+              activeTheme.isDark ? "text-white/70" : "text-slate-500"
+            )}
+          >
             {t.modules.tasks.subtitle}
           </p>
         </div>
 
-        {isStaff && (
-          <Button
-            onClick={() => {
-              setFormError("");
-              setNewCohortId(cohorts[0]?.id ?? "");
-              setNewAssigneeIds([]);
-              setModalOpen(true);
-            }}
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t.modules.tasks.newTask}</span>
-          </Button>
-        )}
-      </div>
-
-      {/* Toolbar */}
-      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <Input
+          {/* Search */}
+          <div className="relative w-full sm:w-60">
+            <Search
+              className={cn(
+                "pointer-events-none absolute top-1/2 start-3 h-4 w-4 -translate-y-1/2",
+                activeTheme.isDark ? "text-white/50" : "text-slate-400"
+              )}
+            />
+            <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.modules.tasks.searchPlaceholder}
-              className="ps-9"
+              className={cn(
+                "w-full rounded-xl border py-2 ps-9 pe-3 text-xs outline-none transition",
+                activeTheme.isDark
+                  ? "border-white/15 bg-white/10 text-white placeholder:text-white/50 focus:border-white/40 focus:bg-white/15"
+                  : "border-[#e4dff0] bg-white text-slate-900 placeholder:text-slate-400 focus:border-brand-600"
+              )}
             />
           </div>
 
+          {/* Cohort Filter */}
           {cohorts.length > 1 && (
-            <Select
+            <select
               value={cohortFilter}
               onChange={(e) => setCohortFilter(e.target.value)}
-              className="w-full sm:w-48"
+              className={cn(
+                "rounded-xl border px-3 py-2 text-xs font-medium outline-none transition",
+                activeTheme.isDark
+                  ? "border-white/15 bg-[#121a35] text-white focus:border-white/40"
+                  : "border-[#e4dff0] bg-white text-slate-900 focus:border-brand-600"
+              )}
             >
               <option value="all">{t.common.allCohorts}</option>
               {cohorts.map((c) => (
@@ -338,43 +433,103 @@ export default function TasksPage() {
                   {locale === "ar" ? c.nameAr : c.name}
                 </option>
               ))}
-            </Select>
+            </select>
+          )}
+
+          {/* Student My Tasks toggle */}
+          {isStudent && (
+            <div
+              className={cn(
+                "inline-flex items-center rounded-xl border p-1",
+                activeTheme.isDark
+                  ? "border-white/15 bg-white/10"
+                  : "border-[#e4dff0] bg-slate-50"
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => setMyTasksOnly(false)}
+                className={cn(
+                  "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition",
+                  !myTasksOnly
+                    ? activeTheme.isDark
+                      ? "bg-white text-slate-950"
+                      : "bg-slate-900 text-white"
+                    : activeTheme.isDark
+                      ? "text-white/75 hover:text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                {t.modules.tasks.allBoardTasks}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMyTasksOnly(true)}
+                className={cn(
+                  "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold transition",
+                  myTasksOnly
+                    ? activeTheme.isDark
+                      ? "bg-white text-slate-950"
+                      : "bg-slate-900 text-white"
+                    : activeTheme.isDark
+                      ? "text-white/75 hover:text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                {t.modules.tasks.myTasksOnly}
+              </button>
+            </div>
+          )}
+
+          {/* Padlet-style Wallpaper Theme Picker */}
+          <div
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5",
+              activeTheme.isDark
+                ? "border-white/15 bg-white/10"
+                : "border-[#e4dff0] bg-white"
+            )}
+          >
+            <Palette
+              className={cn(
+                "h-3.5 w-3.5",
+                activeTheme.isDark ? "text-amber-300" : "text-brand-600"
+              )}
+            />
+            <div className="flex items-center gap-1.5">
+              {BOARD_THEMES.map((th) => {
+                const active = th.id === themeId;
+                return (
+                  <button
+                    key={th.id}
+                    type="button"
+                    onClick={() => handleSelectTheme(th.id)}
+                    title={locale === "ar" ? th.labelAr : th.labelEn}
+                    className={cn(
+                      "h-5.5 w-5.5 cursor-pointer rounded-full border-2 transition-transform hover:scale-110",
+                      active
+                        ? "scale-110 border-amber-300 ring-2 ring-amber-300/40"
+                        : "border-white/70"
+                    )}
+                    style={{ background: th.swatch }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          {isStaff && (
+            <Button size="sm" onClick={() => openCreateTask("todo")}>
+              <Plus className="h-4 w-4" />
+              <span>{t.modules.tasks.newTask}</span>
+            </Button>
           )}
         </div>
-
-        {isStudent && (
-          <div className="inline-flex w-fit items-center rounded-xl border border-[#e4dff0] bg-white p-1">
-            <button
-              type="button"
-              onClick={() => setMyTasksOnly(false)}
-              className={cn(
-                "cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold transition",
-                !myTasksOnly
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:text-slate-900"
-              )}
-            >
-              {t.modules.tasks.allBoardTasks}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMyTasksOnly(true)}
-              className={cn(
-                "cursor-pointer rounded-lg px-3 py-1 text-xs font-semibold transition",
-                myTasksOnly
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:text-slate-900"
-              )}
-            >
-              {t.modules.tasks.myTasksOnly}
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Role Rule Feedback Banner */}
       {ruleHint && (
-        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800">
+        <div className="flex items-center gap-2 rounded-xl border border-amber-300/60 bg-amber-50/95 px-4 py-2.5 text-xs font-semibold text-amber-900 shadow-sm backdrop-blur-md">
           <Info className="h-4 w-4 shrink-0" />
           <span>{ruleHint}</span>
         </div>
@@ -388,56 +543,77 @@ export default function TasksPage() {
         />
       )}
 
-      {/* Kanban Board */}
-      {loading ? (
-        <Card className="overflow-hidden">
-          <TableSkeleton rows={5} cols={5} />
-        </Card>
-      ) : (
-        <DndContext
-          sensors={sensors}
-          onDragStart={handleDragStart}
-          onDragEnd={(e) => void handleDragEnd(e)}
-        >
-          <div className="flex gap-3.5 overflow-x-auto pb-4 lg:grid lg:grid-cols-5 lg:overflow-x-visible">
-            {COLUMNS.map((col) => {
-              const colTasks = tasks.filter((tk) => tk.status === col.id);
-              return (
-                <KanbanColumn
-                  key={col.id}
-                  id={col.id}
-                  title={t.modules.tasks.columns[col.id]}
-                  dotClass={col.dotClass}
-                  topBarClass={col.topBarClass}
-                  count={colTasks.length}
-                  restrictedForStudent={isStudent && col.id === "done"}
-                >
-                  {colTasks.map((task) => {
-                    const canDrag =
-                      isStaff ||
-                      (Boolean(user) && task.assigneeIds.includes(user!.id));
-                    return (
-                      <DraggableTaskCard
-                        key={task.id}
-                        task={task}
-                        canDrag={canDrag}
-                        onClick={() => setSelectedTaskId(task.id)}
-                      />
-                    );
-                  })}
-                </KanbanColumn>
-              );
-            })}
-          </div>
+      {/* Full-Width Columns */}
+      <div className="flex-1">
+        {loading ? (
+          <Card className="overflow-hidden bg-white/90 backdrop-blur-md">
+            <TableSkeleton rows={5} cols={5} />
+          </Card>
+        ) : (
+          <DndContext
+            sensors={sensors}
+            onDragStart={handleDragStart}
+            onDragEnd={(e) => void handleDragEnd(e)}
+          >
+            <div className="flex gap-4 overflow-x-auto pb-16 xl:grid xl:grid-cols-5 xl:overflow-x-visible">
+              {COLUMNS.map((col) => {
+                const colTasks = tasks.filter((tk) => tk.status === col.id);
+                return (
+                  <PadletColumn
+                    key={col.id}
+                    id={col.id}
+                    title={t.modules.tasks.columns[col.id]}
+                    dotClass={col.dotClass}
+                    count={colTasks.length}
+                    isDarkBoard={activeTheme.isDark}
+                    canQuickAdd={isStaff}
+                    restrictedForStudent={isStudent && col.id === "done"}
+                    onQuickAdd={() => openCreateTask(col.id)}
+                  >
+                    {colTasks.map((task) => {
+                      const canDrag =
+                        isStaff ||
+                        (Boolean(user) && task.assigneeIds.includes(user!.id));
+                      return (
+                        <DraggableTaskCard
+                          key={task.id}
+                          task={task}
+                          isDarkBoard={activeTheme.isDark}
+                          canDrag={canDrag}
+                          onClick={() => setSelectedTaskId(task.id)}
+                        />
+                      );
+                    })}
+                  </PadletColumn>
+                );
+              })}
+            </div>
 
-          <DragOverlay>
-            {draggingTask ? (
-              <div className="w-64">
-                <TaskCardContent task={draggingTask} isDragging />
-              </div>
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+            <DragOverlay>
+              {draggingTask ? (
+                <div className="w-64">
+                  <TaskCardContent
+                    task={draggingTask}
+                    isDarkBoard={activeTheme.isDark}
+                    isDragging
+                  />
+                </div>
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+        )}
+      </div>
+
+      {/* Padlet-style Floating Warm Amber Publish/Add Button */}
+      {isStaff && (
+        <button
+          type="button"
+          onClick={() => openCreateTask("todo")}
+          className="fixed end-6 bottom-6 z-30 inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-400 to-amber-500 px-5 py-3 text-sm font-bold text-slate-950 shadow-xl shadow-amber-500/30 transition hover:-translate-y-0.5 hover:from-amber-300 hover:to-amber-400 active:scale-95"
+        >
+          <Plus className="h-4 w-4 stroke-[2.5]" />
+          <span>{t.modules.tasks.newTask}</span>
+        </button>
       )}
 
       {/* Task Detail Drawer */}
